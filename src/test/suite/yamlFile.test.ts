@@ -35,6 +35,12 @@ suite('yamlFile', () => {
     assert.strictEqual(text(), '# top\n\nz: 1 # zed\na:\n  b: "new"\n  c: plain\n\n# end\n');
   });
 
+  test('keeps a file’s CRLF line endings (e.g. on Windows)', async () => {
+    await write('# top\r\na:\r\n  b: old\r\n');
+    await updateYamlFile(uri, [[['a', 'b'], 'new']], '');
+    assert.strictEqual(text(), '# top\r\na:\r\n  b: "new"\r\n');
+  });
+
   test('quotes strings that would otherwise read as other types', async () => {
     await updateYamlFile(uri, [[['v'], 'no'], [['n'], '0123'], [['d'], '2024-01-01'], [['e'], '']], '');
     const file = await readYamlFile(uri);
@@ -75,5 +81,50 @@ suite('yamlFile', () => {
     await write('- a\n- b\n');
     await assert.rejects(updateYamlFile(uri, [[['a'], 'x']], ''), /can't update it/);
     assert.strictEqual(text(), '- a\n- b\n');
+  });
+
+  test('removing the first key keeps the file’s comment above it, on the next key', async () => {
+    await write('# about the file\n# about a\na: "1" # eol\n# about b\nb: "2"\n');
+    await updateYamlFile(uri, [[['a'], undefined]], '');
+    assert.strictEqual(text(), '# about the file\n# about a\n# about b\nb: "2"\n');
+  });
+
+  test('removing a later key removes only it (and its own comment)', async () => {
+    await write('# about the file\na: "1"\n# about b\nb: "2"\n');
+    await updateYamlFile(uri, [[['b'], undefined]], '');
+    assert.strictEqual(text(), '# about the file\na: "1"\n');
+  });
+
+  test('removing the only key leaves the comments, not {}; a value can be added again', async () => {
+    await write('# about the file\na: "1"\n');
+    await updateYamlFile(uri, [[['a'], undefined]], '');
+    assert.strictEqual(text(), '# about the file\n');
+    assert.strictEqual((await readYamlFile(uri))?.getString(['a']), undefined);
+    await updateYamlFile(uri, [[['b'], 'x']], '');
+    assert.strictEqual((await readYamlFile(uri))?.getString(['b']), 'x');
+    assert.match(text() ?? '', /^# about the file\n/);
+  });
+
+  test('removing a missing key changes nothing', async () => {
+    await write('# about the file\na: "1"\n');
+    await updateYamlFile(uri, [[['zz'], undefined]], '');
+    assert.strictEqual(text(), '# about the file\na: "1"\n');
+  });
+
+  test('maps are set key by key, keeping comments; keys not given are removed', async () => {
+    await write('# the map\nm:\n  a: "1" # first\n  b: "2"\n');
+    await updateYamlFile(uri, [[['m'], { a: 'one', c: '3' }]], '');
+    assert.strictEqual(text(), '# the map\nm:\n  a: "one" # first\n  c: "3"\n');
+    await updateYamlFile(uri, [[['n'], { x: 'y', z: undefined }]], '');
+    assert.strictEqual(text(), '# the map\nm:\n  a: "one" # first\n  c: "3"\nn:\n  x: "y"\n');
+  });
+
+  test('lists are written with strings quoted, and left alone when unchanged', async () => {
+    await write('# about l\nl:\n  - name: "A" # kept\n');
+    await updateYamlFile(uri, [[['l'], [{ name: 'A' }]]], '');
+    assert.strictEqual(text(), '# about l\nl:\n  - name: "A" # kept\n');
+    await updateYamlFile(uri, [[['l'], [{ name: 'A' }, { name: '2024' }]]], '');
+    assert.strictEqual(text(), '# about l\nl:\n  - name: "A"\n  - name: "2024"\n');
+    assert.strictEqual((await readYamlFile(uri))?.document.toJS().l[1].name, '2024');
   });
 });

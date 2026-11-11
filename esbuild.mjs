@@ -79,16 +79,20 @@ const configs = [
 ];
 
 if (!production) {
-  configs.push({
-    ...shared,
-    entryPoints: ['src/test/web/index.ts'],
-    platform: 'browser',
-    target: 'es2022',
-    outfile: 'dist/web/test/index.js',
-    plugins: [...shared.plugins, mochaUmdPlugin],
-    // Node built-ins used by tests (e.g. `assert`) resolve to their npm browser polyfills.
-    define: { global: 'globalThis', 'process.env.NODE_DEBUG': 'false' },
-  });
+  // The shared tests (no folder open), the tests that need a folder open, and the live tests
+  // (npm run test:live-web).
+  for (const runner of ['index', 'folder', 'live']) {
+    configs.push({
+      ...shared,
+      entryPoints: [`src/test/web/${runner}.ts`],
+      platform: 'browser',
+      target: 'es2022',
+      outfile: `dist/web/test/${runner}.js`,
+      plugins: [...shared.plugins, mochaUmdPlugin],
+      // Node built-ins used by tests (e.g. `assert`) resolve to their npm browser polyfills.
+      define: { global: 'globalThis', 'process.env.NODE_DEBUG': 'false' },
+    });
+  }
 }
 
 async function main() {

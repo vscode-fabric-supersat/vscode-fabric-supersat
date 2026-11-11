@@ -1,0 +1,16 @@
+/* Home page: README.md under the hero reads like a doc page, at a doc page's width. */
+.VPHome .vp-doc {
+  max-width: 960px;
+  margin: 48px auto 0;
+  padding: 0 24px;
+}
+
+/* The hero's icon, and the glow behind it. */
+.VPHero .image-src {
+  max-width: 200px;
+  max-height: 200px;
+}
+:root {
+  --vp-home-hero-image-background-image: linear-gradient(-45deg, #3b82f6 50%, #22c55e 50%);
+  --vp-home-hero-image-filter: blur(56px);
+}

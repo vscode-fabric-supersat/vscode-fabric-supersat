@@ -1,0 +1,134 @@
+name: Docs
+
+# The documentation site, https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/, served by
+# GitHub Pages from the gh-pages branch. scripts/docs-site.mjs builds one version into it:
+# - pull requests: build the site only (dead links fail it);
+# - pushes to dev that change the docs: deploy dev/ (and latest/ until the first release);
+# - called by the Release workflow with a version tag: deploy vX.Y/ for a final release (and latest/
+#   if it's the newest), or beta/ for a beta (vX.Y.Z-beta.N);
+# - run by hand: deploy the version given (dev or a version tag), for example to rebuild one.
+
+on:
+  pull_request:
+    paths:
+      - README.md
+      - DEVELOPMENT.md
+      - docs/**
+      - images/**
+      - .vitepress/**
+      - scripts/docs-site.mjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/docs.yml
+  push:
+    branches: [dev]
+    paths:
+      - README.md
+      - DEVELOPMENT.md
+      - docs/**
+      - images/**
+      - .vitepress/**
+      - scripts/docs-site.mjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/docs.yml
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version tag to deploy, such as v0.1.0 or v0.1.0-beta.1'
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to deploy: dev, or a version tag such as v0.1.0 or v0.1.0-beta.1'
+        required: true
+        default: dev
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the site
+        run: npm run docs:build
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # to push to gh-pages
+    # One deploy at a time, each on the gh-pages it fetched; none is cancelled half way.
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version || 'dev' }}
+    steps:
+      - name: Check the version
+        run: |
+          if [ "$VERSION" != dev ] && ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::Not a version: $VERSION. Give dev or a version tag such as v0.1.0 or v0.1.0-beta.1."
+            exit 1
+          fi
+
+      # Builds the docs as they are in that version: the dev branch or the version's tag.
+      - name: Check out ${{ env.VERSION }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.VERSION == 'dev' && 'dev' || format('refs/tags/{0}', env.VERSION) }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check out gh-pages
+        run: |
+          if git ls-remote --exit-code --heads origin gh-pages > /dev/null; then
+            git fetch --depth=1 origin gh-pages
+            git worktree add -B gh-pages "$RUNNER_TEMP/site" FETCH_HEAD
+          else
+            git worktree add --orphan -b gh-pages "$RUNNER_TEMP/site"
+          fi
+
+      - name: Build ${{ env.VERSION }}
+        run: npm run docs:site -- build "$RUNNER_TEMP/site" "$VERSION"
+
+      - name: Push to gh-pages
+        working-directory: ${{ runner.temp }}/site
+        # Builds are reproducible (buildConcurrency in .vitepress/config.mts), so unchanged docs
+        # make no commit. The message names the commit built, not GITHUB_SHA: run by hand for a
+        # tag, that is the head of the branch the run was started from.
+        run: |
+          git add --all
+          if git diff --cached --quiet; then
+            echo "No changes to the site."
+            exit 0
+          fi
+          SOURCE=$(git -C "$GITHUB_WORKSPACE" rev-parse --short=7 HEAD)
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --quiet -m "Docs: $VERSION from $SOURCE"
+          git push origin gh-pages

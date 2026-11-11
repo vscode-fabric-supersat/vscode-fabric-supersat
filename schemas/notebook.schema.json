@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/schemas/notebook.schema.json",
+  "title": "Fabric Supersat notebook properties",
+  "description": "src/Notebooks/<Name>/<Name>.yaml: properties of the Fabric notebook in this folder. The notebook's name is its folder name.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "description": "The notebook's description in Fabric. Upload sets it. Without it, or \"\", the notebook has no description, so upload clears any in Fabric.",
+      "type": "string",
+      "maxLength": 256
+    },
+    "folder": {
+      "description": "The workspace folder the notebook is in, as a path of folder names such as \"Bronze/Ingest\", matched by name in each workspace. Upload creates any missing folders and moves the notebook there. Without it, or \"\", the notebook is in the workspace root, so upload moves it there. Folder names can't contain ~ \" # . & * : < > ? { | } or start or end with a space; at most 10 levels.",
+      "type": "string",
+      "pattern": "^[^~\"#.&*:<>?{|}\\u0000-\\u001f]*$"
+    },
+    "defaultLakehouse": {
+      "description": "The notebook's default lakehouse, by name, with its workspace: the name of the ID in the notebook's .py header (default_lakehouse). Fabric Supersat writes it when it changes the header (download, the lakehouse commands, writing changed IDs on upload). Never sent to Fabric.",
+      "$ref": "#/definitions/reference"
+    },
+    "otherLakehouses": {
+      "description": "The notebook's other attached lakehouses, by name, with their workspaces: the names of the IDs in the notebook's .py header (known_lakehouses, without the default lakehouse). Fabric Supersat writes them when it changes the header. Never sent to Fabric.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/reference"
+      }
+    },
+    "environment": {
+      "description": "The notebook's environment, by name, with its workspace: the name of the ID in the notebook's .py header (dependencies.environment). Fabric Supersat writes it when it changes the header. Never sent to Fabric.",
+      "$ref": "#/definitions/reference"
+    }
+  },
+  "definitions": {
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "workspace"
+      ],
+      "properties": {
+        "name": {
+          "description": "The item's name in Fabric.",
+          "type": "string",
+          "minLength": 1
+        },
+        "workspace": {
+          "description": "The name of the workspace it is in, with the start of the workspace's ID in brackets only when another of your workspaces has the same name, e.g. \"Finance (3f2a9c1e)\".",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

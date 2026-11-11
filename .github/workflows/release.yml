@@ -1,0 +1,220 @@
+name: Release
+
+# Perform a release: a beta for every successful build on main, a final version when its tag is pushed.
+# Uses GitHub Release for the .vsix, and GitHub Pages for the docs:
+# - vX.Y.Z-beta.N: a public beta, published as a pre-release (never to a marketplace); docs at vX.Y-beta.N/.
+#   Made here for each successful Build VSIX run of a push to main, re-runs too: the next N for package.json's
+#   X.Y.Z, tagged on that commit. Beta tags aren't pushed by hand.
+# - vX.Y.Z: a public final version, accepted only if a beta of X.Y.Z is already released from the same
+#   commit, so what ships is what was tested as a beta; docs at vX.Y/ (and latest/ if newest).
+# The package.json version is committed as X.Y.Z for both; and
+# a beta's .vsix gets the beta version when it's released.
+# Both are on main only. The .vsix is built once, by the Build VSIX workflow on main's push of that
+# commit: a beta is that .vsix stamped with the beta version (scripts/vsix-version.py), a final
+# release is that .vsix as built (checked to be the beta's build). Nothing is built here.
+
+on:
+  workflow_run:
+    workflows: [Build VSIX]
+    types: [completed]
+    branches: [main]
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# One release at a time, so two betas never take the same number.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A tag push, or a successful Build VSIX run of a push to main.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # to create the release (and a beta's tag)
+      actions: read # to download the CI build
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+          fetch-depth: 0 # to check that the commit is on main
+
+      # Outputs the tag (none if there's nothing to release), version, beta and commit.
+      - name: Decide the version
+        id: check
+        env:
+          PUSHED_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          commit=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$commit" origin/main ||
+            fail "${PUSHED_TAG:-${commit::7}} is not on main: releases are made on main only."
+          version=$(node -p "require('./package.json').version")
+          # The betas of this version, as "<commit> <tag>" (an annotated tag's commit is its ^{}).
+          betas=$(git ls-remote --tags origin "refs/tags/v$version-beta.*" |
+            awk '{ sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $1, $2 }')
+          if [ -z "$PUSHED_TAG" ]; then
+            # A beta, for this build on main.
+            if gh release view "v$version" > /dev/null 2>&1; then
+              fail "v$version is already released, so it gets no more betas: raise package.json's version."
+            fi
+            # A re-run of the build gets a beta too: it's another build (same files, another .vsix),
+            # and it replaces the run's earlier .vsix, which then can't be downloaded.
+            n=$(echo "$betas" | sed -n 's/.*-beta\.\([0-9]*\)$/\1/p' | sort -n | tail -n 1)
+            tag="v$version-beta.$((${n:-0} + 1))"
+            beta=true
+          else
+            [[ "$PUSHED_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-beta\.[0-9]+)?$ ]] ||
+              fail "Not a version tag: $PUSHED_TAG. Push vX.Y.Z for a final release."
+            [ -z "${BASH_REMATCH[2]}" ] ||
+              fail "Betas are made for each successful build on main, not by pushing a tag: delete $PUSHED_TAG."
+            [ "${BASH_REMATCH[1]}" = "$version" ] || fail "package.json's version is $version, not ${BASH_REMATCH[1]}."
+            tag=$PUSHED_TAG
+            beta=
+            if gh release view "$tag" > /dev/null 2>&1; then
+              fail "$tag is already released."
+            fi
+            # The newest beta of this version released from this commit, with its .vsix.
+            released=
+            for b in $(echo "$betas" | awk -v c="$commit" '$1 == c { print $2 }' | sort -V); do
+              if [ "$(gh release view "$b" --json assets --jq 'any(.assets[]; .name | endswith(".vsix"))')" = true ]; then
+                released=$b
+              fi
+            done
+            [ -n "$released" ] || fail "No beta of v$version is released from this commit: its build on main makes one."
+            echo "Released beta on this commit: $released"
+            echo "released_beta=$released" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Releasing $tag from ${commit::7}"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "beta=$beta"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+
+      # A beta: the Build VSIX run that started this one. A final release: the Build VSIX run of
+      # main's push of this commit. Its artifact is kept for the repository's artifact retention
+      # (90 days by default).
+      - name: Get the CI build
+        id: ci
+        if: steps.check.outputs.tag
+        env:
+          RUN: ${{ github.event.workflow_run.id }}
+          COMMIT: ${{ steps.check.outputs.commit }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          id=$RUN
+          if [ -z "$id" ]; then
+            id=$(gh run list --workflow build.yml --branch main --event push --commit "$COMMIT" \
+              --status success --limit 1 --json databaseId --jq '.[].databaseId')
+            [ -n "$id" ] || fail "No successful Build VSIX run of main's push of ${COMMIT::7}."
+          fi
+          gh run download "$id" --dir "$RUNNER_TEMP/ci" ||
+            fail "Can't download run $id's .vsix (artifacts expire after the repository's retention)."
+          mapfile -t found < <(find "$RUNNER_TEMP/ci" -name '*.vsix')
+          [ "${#found[@]}" = 1 ] || fail "Expected one .vsix in run $id, found ${#found[@]}."
+          echo "CI build: run $id, $(basename "${found[0]}")"
+          echo "vsix=${found[0]}" >> "$GITHUB_OUTPUT"
+
+      # vscode-fabric-supersat-<version>.vsix: the final release ships the CI build as it is; a beta
+      # ships it with the beta's version stamped in.
+      - name: Prepare the .vsix
+        id: package
+        if: steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          RELEASED_BETA: ${{ steps.check.outputs.released_beta }}
+          VERSION: ${{ steps.check.outputs.version }}
+          BETA: ${{ steps.check.outputs.beta }}
+          CI_VSIX: ${{ steps.ci.outputs.vsix }}
+        run: |
+          built=$(python3 -c "import json, sys, zipfile; print(json.loads(zipfile.ZipFile(sys.argv[1]).read('extension/package.json'))['version'])" "$CI_VSIX")
+          if [ "$built" != "$VERSION" ]; then
+            echo "::error::The CI build is version $built, not $VERSION."
+            exit 1
+          fi
+          vsix="$(node -p "require('./package.json').name")-${TAG#v}.vsix"
+          if [ "$BETA" = true ]; then
+            python3 scripts/vsix-version.py "$CI_VSIX" "$vsix" "${TAG#v}"
+          else
+            # The newest beta's build, and no other: stamped with that beta's version, the CI build
+            # must be its .vsix byte for byte. (A re-run of the build replaces the run's .vsix and makes
+            # a newer beta; if that beta's release failed, this refuses until it's released.)
+            gh release download "$RELEASED_BETA" --pattern '*.vsix' --dir "$RUNNER_TEMP/beta"
+            python3 scripts/vsix-version.py "$CI_VSIX" "$RUNNER_TEMP/restamped.vsix" "${RELEASED_BETA#v}"
+            if ! cmp "$RUNNER_TEMP/restamped.vsix" "$RUNNER_TEMP/beta/"*.vsix; then
+              echo "::error::The CI build isn't the build $RELEASED_BETA shipped."
+              exit 1
+            fi
+            cp "$CI_VSIX" "$vsix"
+          fi
+          echo "vsix=$vsix" >> "$GITHUB_OUTPUT"
+
+      # CHANGELOG.md's section for the version (## [X.Y.Z] …), or else its Unreleased section.
+      - name: Write the release notes
+        if: steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          VERSION: ${{ steps.check.outputs.version }}
+          BETA: ${{ steps.check.outputs.beta }}
+          VSIX: ${{ steps.package.outputs.vsix }}
+        run: |
+          site=https://vscode-fabric-supersat.github.io/vscode-fabric-supersat
+          if [ "$BETA" = true ]; then
+            docs=$site/v${VERSION%.*}-beta.${TAG##*-beta.}/
+          else
+            docs=$site/v${VERSION%.*}/
+          fi
+          section() { awk -v h="## [$1]" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md; }
+          notes=$(section "$VERSION")
+          [ -n "$(echo "$notes" | tr -d '[:space:]')" ] || notes=$(section Unreleased)
+          {
+            echo "$notes"
+            echo
+            echo "**Install:** download \`$VSIX\` below, then in VS Code run **Extensions: Install from VSIX…**, or \`code --install-extension $VSIX\`."
+            echo
+            echo "**Documentation:** $docs"
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Publish the release
+        if: steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          COMMIT: ${{ steps.check.outputs.commit }}
+          BETA: ${{ steps.check.outputs.beta }}
+          VSIX: ${{ steps.package.outputs.vsix }}
+        run: |
+          if [ "$BETA" = true ]; then
+            # Tags the commit too.
+            gh release create "$TAG" "$VSIX" --target "$COMMIT" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+              --prerelease --latest=false
+          else
+            # Latest only if it's the newest final release (not a patch of an older minor).
+            newest=$( (gh release view --json tagName --jq .tagName 2> /dev/null; echo "$TAG") | sort -V | tail -n 1)
+            gh release create "$TAG" "$VSIX" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+              --latest="$([ "$newest" = "$TAG" ] && echo true || echo false)"
+          fi
+
+  # A release made with the workflow's token doesn't start other workflows, so call the Docs one.
+  docs:
+    needs: release
+    if: needs.release.outputs.tag
+    permissions:
+      contents: write # to push to gh-pages
+    uses: ./.github/workflows/docs.yml
+    with:
+      version: ${{ needs.release.outputs.tag }}

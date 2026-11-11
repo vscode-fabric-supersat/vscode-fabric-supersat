@@ -2,6 +2,7 @@ name: Build VSIX
 
 on:
   push:
+    branches: ['**'] # not tags: a release ships the .vsix built here for main's push of its commit
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +11,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Not on main: every commit pushed there keeps its build, which its release ships.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   package:
