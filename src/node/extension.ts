@@ -1,14 +1,16 @@
 // Desktop entry point (package.json "main"). May use Node.js APIs.
+import { appendFile } from 'fs/promises';
 import * as vscode from 'vscode';
 import { createExtension } from '../extension';
-import { getConfig } from '../util/config';
+import { getAuthSettings } from '../auth/settings';
 import { AzureCliTokenProvider } from './azureCli';
 
 export const { activate, deactivate } = createExtension({
   name: 'desktop',
+  appendFile: (file, bytes) => appendFile(file.fsPath, bytes),
   platformTokenProviders: () => [
     new AzureCliTokenProvider({
-      getTenant: () => getConfig().auth.tenant,
+      getTenant: () => getAuthSettings().tenant,
       preferDeviceCode: cannotOpenLocalBrowser(),
     }),
   ],

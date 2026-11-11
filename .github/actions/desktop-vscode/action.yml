@@ -1,0 +1,45 @@
+name: Desktop VS Code
+description: >-
+  Gets ready to run desktop VS Code for tests: resolves the version (stable becomes its number),
+  restores the cached download into .vscode-test/, and on Linux installs the virtual display and the
+  libraries VS Code needs. Used by test.yml and Build VSIX's smoke test.
+
+inputs:
+  vscode-version:
+    description: 'stable, or a version such as 1.100.0'
+    default: stable
+
+outputs:
+  version:
+    description: 'The version number, e.g. 1.150.0'
+    value: ${{ steps.version.outputs.vscode }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve the VS Code version
+      id: version
+      shell: bash
+      env:
+        VSCODE_VERSION: ${{ inputs.vscode-version }}
+      run: |
+        vscode=$VSCODE_VERSION
+        if [ "$vscode" = stable ]; then
+          vscode=$(curl -fsSL https://update.code.visualstudio.com/api/releases/stable | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8'))[0]")
+        fi
+        echo "VS Code $vscode"
+        echo "vscode=$vscode" >> "$GITHUB_OUTPUT"
+
+    - name: Cache VS Code
+      uses: actions/cache@v6
+      with:
+        path: .vscode-test/vscode-*
+        key: vscode-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.vscode }}
+
+    # As in docs/development/tests.md (Running Tests on Headless Linux).
+    - name: Install the virtual display and libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb libnspr4 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libcairo2 libgtk-3-0 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2t64 libatspi2.0-0

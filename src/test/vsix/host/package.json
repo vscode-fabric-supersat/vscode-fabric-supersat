@@ -1,0 +1,10 @@
+{
+  "name": "vsix-smoke-host",
+  "displayName": "Stand-in for the .vsix smoke test (src/test/vsix/run.ts)",
+  "publisher": "vscode-fabric-supersat",
+  "version": "0.0.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.100.0"
+  }
+}

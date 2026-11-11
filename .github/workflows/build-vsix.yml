@@ -1,0 +1,102 @@
+name: Build VSIX
+
+on:
+  push:
+    branches: ['**'] # not tags: a release ships the .vsix built here for main's push of its commit
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Not on main: every commit pushed there keeps its build, which its release ships.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # The offline desktop and web tests (.github/workflows/test.yml). Blocking: the build needs every
+  # test job, so a failing test makes no .vsix, and with it no beta.
+  # - The current VS Code release, desktop and web.
+  # - The oldest release package.json's engines.vscode allows, desktop only (keep it in step):
+  #   passing there while the current release fails means VS Code changed.
+  test:
+    name: Test
+    strategy:
+      fail-fast: false # every job's result, even when one fails
+      matrix:
+        include:
+          - vscode-version: stable
+            web: true
+          - vscode-version: 1.100.0
+            web: false
+    uses: ./.github/workflows/test.yml
+    with:
+      os: ubuntu-latest
+      vscode-version: ${{ matrix.vscode-version }}
+      web: ${{ matrix.web }}
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22 # @vscode/vsce 4.x requires Node >= 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # README.md's test results badge reads vX.Y/tests.json on the docs site, for package.json's
+      # X.Y (see docs/development/releases.md): raising the version changes both.
+      - name: Check the test results badge
+        run: |
+          minor=v$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
+          found=$(grep -oE 'github\.io/vscode-fabric-supersat/v[0-9]+\.[0-9]+/tests\.json' README.md | cut -d/ -f3 | sort -u | paste -sd ' ')
+          if [ "$found" != "$minor" ]; then
+            echo "::error file=README.md::The test results badge should read $minor/tests.json (package.json's version), not ${found:-nothing}."
+            exit 1
+          fi
+
+      # `vsce package` runs the `vscode:prepublish` script first:
+      # type-check, lint, then the minified production build of both bundles.
+      # File name: <name>-<version>+<short sha>.vsix (semver build metadata), e.g.
+      # vscode-fabric-supersat-0.0.1+1a2b3c4.vsix. package.json's version is left as-is,
+      # since the Marketplace only accepts plain major.minor.patch there.
+      - name: Package
+        id: package
+        env:
+          # For PRs, github.sha is a temporary merge commit; use the PR's head commit instead.
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          vsix="${name}-${version}+${COMMIT_SHA::7}.vsix"
+          npx vsce package --out "$vsix"
+          echo "vsix=$vsix" >> "$GITHUB_OUTPUT"
+
+      # The .vsix just built, installed into the current VS Code release: it activates and registers
+      # its commands (src/test/vsix/). Catches what the tests, which run the development build from
+      # source, can't: a file .vscodeignore leaves out, a problem in the minified build. Before the
+      # upload, so a failing package is never uploaded, and Release finds exactly one .vsix per run.
+      - name: Desktop VS Code
+        uses: ./.github/actions/desktop-vscode
+
+      - name: Smoke test the .vsix
+        env:
+          VSIX: ${{ steps.package.outputs.vsix }}
+        run: xvfb-run -a npm run test:vsix -- "$VSIX"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.vsix }}
+          path: ${{ steps.package.outputs.vsix }}
+          if-no-files-found: error

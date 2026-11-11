@@ -1,6 +1,7 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.0]
 
 - Feature: **Initial base extension** for VS Code desktop and web.
-- Feature: **Select Workspace** command and status bar item.
+- Feature: **Select Workspace** set workspace, command, and status bar item.
+- Feature: **Notebooks and Environments**.

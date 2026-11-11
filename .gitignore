@@ -226,3 +226,7 @@ dist/
 *.vsix
 .vscode-test/
 .vscode-test-web/
+
+# Documentation site (VitePress)
+.vitepress/cache/
+.vitepress/dist/
