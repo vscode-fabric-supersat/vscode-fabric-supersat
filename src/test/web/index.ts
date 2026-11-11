@@ -15,6 +15,34 @@ export async function run(): Promise<void> {
   await import('../suite/pastedToken.test.js');
   await import('../suite/workspaceService.test.js');
   await import('../suite/yamlFile.test.js');
+  await import('../suite/notebookFormat.test.js');
+  await import('../suite/fabricNotebookApi.test.js');
+  await import('../suite/notebookFiles.test.js');
+  await import('../suite/notebookFolders.test.js');
+  await import('../suite/notebookReferences.test.js');
+  await import('../suite/workspaceTools.test.js');
+  await import('../suite/workspaceSync.test.js');
+  await import('../suite/errorFix.test.js');
+  await import('../suite/notebookSync.test.js');
+  await import('../suite/localSafety.test.js');
+  await import('../suite/authSettings.test.js');
+  await import('../suite/notebookSettings.test.js');
+  await import('../suite/requestLimiter.test.js');
+  await import('../suite/keyedLock.test.js');
+  await import('../suite/fdeLayout.test.js');
+  await import('../suite/fdeCopies.test.js');
+  await import('../suite/environments.test.js');
+  await import('../suite/items.test.js');
+  await import('../suite/environmentSync.test.js');
+  await import('../suite/fdeStructureLog.test.js');
+  await import('../suite/itemProperties.test.js');
+  await import('../suite/itemsCache.test.js');
+  await import('../suite/referenceNames.test.js');
+  await import('../suite/notebookNamesWatch.test.js');
+  await import('../suite/notebookRenames.test.js');
+  await import('../suite/emptiedFiles.test.js');
+  await import('../suite/headerHover.test.js');
+  await import('../suite/environmentUses.test.js');
 
   return new Promise((resolve, reject) => {
     mocha.run((failures) => {
