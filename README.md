@@ -110,7 +110,7 @@ Run on Linux (headless, with `xvfb-run`). The desktop, web and package tests run
 
 If any Microsoft Fabric, VS Code or Microsoft extension people are reading this: get in touch or raise a [GitHub Issue](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/issues/new) for anything, including making Fabric Supersat a VS Code trusted extension or a Fabric-approved satellite extension, and ideally making the web API that Fabric Data Engineering uses public (specifically the remote kernel run).
 
-If you have a suggestion, issue, or find a bug please raise a ticket on GitHub.
+If you have a suggestion, issue, or find a bug please raise a [GitHub Issue](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/issues/new).
 
 ## Disclaimer
 
