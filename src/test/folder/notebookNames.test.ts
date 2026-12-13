@@ -56,26 +56,42 @@ suite('Notebook names, in an open project folder', () => {
   const logged = (text: string) => until(`the log to say "${text}"`, () => says(text));
   /**
    * Writes `uri` as a change on disk, again every 3s until the extension's log says `text`, for up
-   * to `ms`. VS Code 1.150 can report no file changes at all for a while after the extension
-   * starts, before its file watchers are ready: seen in CI for 3s to more than 15s. Each write
-   * after the first adds a comment, so it's a change: the extension ignores a file written again
-   * as it last read it. The test output says when each write was made, and which one was seen,
-   * to show how long the watchers took.
+   * to `ms`. Each write after the first adds a comment, so it's a change: the extension ignores a
+   * file written again as it last read it. The test output says when each write was made, and
+   * which one was seen.
+   *
+   * VS Code 1.150 can report no changes in a folder made after its file watchers started (seen in
+   * CI for the whole 60s, while changes in folders that were already there were reported). To
+   * confirm it, each write after the first also changes `control`, a file in a folder that was
+   * already there, and the output says how many of those changes the extension's debug lines saw.
    */
-  const writeUntilLogged = async (uri: vscode.Uri, content: string, text: string, ms = 60_000) => {
+  const writeUntilLogged = async (uri: vscode.Uri, content: string, text: string, control: vscode.Uri, ms = 60_000) => {
     const start = Date.now();
+    const elapsed = () => `+${((Date.now() - start) / 1000).toFixed(1)}s`;
     const times: string[] = [];
-    const report = () => `${uri.path.split('/').pop()} written at ${times.join(', ')}`;
+    let controls = 0;
+    const controlSeen = `${vscode.workspace.asRelativePath(control)} changed on disk: from outside`;
+    const log = () => read(file('.fabric-supersat', 'diagnostics', 'fabric-supersat.log')).catch(() => '');
+    const before = (await log()).split(controlSeen).length;
+    const report = async (outcome: string) => {
+      const seen = (await log()).split(controlSeen).length - before;
+      return `${uri.path.split('/').pop()} written at ${times.join(', ')}; ${outcome}` +
+        (controls ? `; ${control.path.split('/').pop()} (a folder already there) changed ${controls} times, seen ${seen}` : '');
+    };
     try {
       await until(`the log to say "${text}"`, async () => {
-        times.push(`+${((Date.now() - start) / 1000).toFixed(1)}s`);
+        times.push(elapsed());
         await write(uri, times.length > 1 ? `${content}# written again (${times.length})\n` : content);
+        if (times.length > 1) {
+          controls++;
+          await write(control, `${(await read(control)).replace(/# control change \(\d+\)\n$/, '')}# control change (${controls})\n`);
+        }
         return until(`the log to say "${text}"`, () => says(text), 3_000).catch(() => undefined);
       }, ms);
     } catch (err) {
-      throw new Error(`${err instanceof Error ? err.message : String(err)}; ${report()}, none seen`);
+      throw new Error(`${err instanceof Error ? err.message : String(err)}; ${await report('none seen')}`);
     }
-    console.log(`      ${report()}; seen after write ${times.length}, at +${((Date.now() - start) / 1000).toFixed(1)}s`);
+    console.log(`      ${await report(`seen after write ${times.length}, at ${elapsed()}`)}`);
   };
 
   suiteSetup(async () => {
@@ -129,6 +145,7 @@ suite('Notebook names, in an open project folder', () => {
       notebook('Clean', '.yaml'),
       'defaultLakehouse:\n  name: "WithoutSchema"\n  workspace: "Sales Test"\n',
       'Notebook "Clean" changed on disk: the names in Clean.yaml don\'t match its .py header',
+      notebook('Load', '.yaml'),
     );
   });
 });
