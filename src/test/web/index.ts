@@ -10,6 +10,7 @@ export async function run(): Promise<void> {
   await import('../suite/extension.test.js');
   await import('../suite/fabricAuth.test.js');
   await import('../suite/fabricClient.test.js');
+  await import('../suite/fileWatcher.test.js');
   await import('../suite/tenants.test.js');
   await import('../suite/authService.test.js');
   await import('../suite/pastedToken.test.js');

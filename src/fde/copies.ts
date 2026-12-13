@@ -39,6 +39,7 @@ import {
   syncNotebookFiles,
 } from '../notebooks/files';
 import { assertSafeWritePath, exists, localStateDir, projectRoot } from '../util/localState';
+import { watchFiles } from '../util/fileWatcher';
 import { getLogger } from '../util/logger';
 import { findByName } from '../util/names';
 import { changedSinceSync, hashText, onDidRecordSync, readSyncState, type SyncRecorded } from '../workspace/state';
@@ -106,6 +107,8 @@ export function usesFdeFolder(root: vscode.Uri): boolean {
 }
 
 const REBUILD_DELAY_MS = 300;
+/** How deep the work folder's watch backstop goes: down to `<workspace ID>/SynapseNotebook/<item ID>/<name>/` (see `util/fileWatcher.ts`). */
+const FDE_TREE_DEPTH = 4;
 /** How long after the index changes notebooks without a copy are looked up, so downloads and uploads (which copy themselves) finish first. */
 const ADD_MISSING_DELAY_MS = 1500;
 
@@ -320,7 +323,8 @@ export class FdeCopies implements IpynbLocator, vscode.Disposable {
       new vscode.RelativePattern(fdeFolder(localStateDir(root)), '**'),
       new vscode.RelativePattern(root, `${SOURCE_DIR}/${NOTEBOOKS_DIR}/*/*.py`),
     ]) {
-      const watcher = vscode.workspace.createFileSystemWatcher(pattern, false, true, false);
+      // A copy's folders are made several levels deep at once (<workspace ID>/SynapseNotebook/<item ID>/<name>/).
+      const watcher = watchFiles(pattern, { ignoreChange: true, depth: FDE_TREE_DEPTH });
       this.watchers.push(
         watcher,
         watcher.onDidCreate((uri) => {

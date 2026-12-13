@@ -27,6 +27,7 @@
  *   a save is checked, and an own write whose event comes late is still ignored.
  */
 import * as vscode from 'vscode';
+import { type FileEvents, watchFiles } from '../util/fileWatcher';
 import { workspaceLabels } from '../items/cache';
 import type { ItemsCache } from '../items/itemsCache';
 import {
@@ -132,8 +133,7 @@ export const notebookNames: Feature = {
   },
 };
 
-/** What a file system watcher reports (`vscode.FileSystemWatcher`). */
-export type FileEvents = Pick<vscode.FileSystemWatcher, 'onDidChange' | 'onDidCreate' | 'onDidDelete' | 'dispose'>;
+export type { FileEvents };
 
 /** What `watchNotebookNames` takes from VS Code and the rest of the extension; tests pass their own. */
 export interface NamesWatchOptions extends AutosaveOptions {
@@ -143,7 +143,7 @@ export interface NamesWatchOptions extends AutosaveOptions {
   notify?: typeof notify;
   /** Reports why a save's names weren't applied; defaults to `reportError`. */
   report?: (title: string, err: unknown) => Promise<void>;
-  /** Watches the files a pattern matches on disk; defaults to `vscode.workspace.createFileSystemWatcher`. */
+  /** Watches the files a pattern matches on disk; defaults to `watchFiles` (VS Code's watcher, and the Linux backstop). */
   watch?: (pattern: vscode.RelativePattern) => FileEvents;
   /** How long after a change on disk the watcher checks; defaults to 1s. */
   watchDelayMs?: number;
@@ -252,7 +252,7 @@ export function watchNotebookNames(services: NamesServices, options: NamesWatchO
       root,
       show,
       track,
-      watch: options.watch ?? ((pattern) => vscode.workspace.createFileSystemWatcher(pattern)),
+      watch: options.watch ?? ((pattern) => watchFiles(pattern)),
       delayMs: options.watchDelayMs ?? WATCH_DELAY_MS,
     }),
   ];

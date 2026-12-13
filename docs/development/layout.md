@@ -7,7 +7,8 @@ Files marked `*` don't import `vscode`, so they run and are tested the same on d
 ```
 src/
   extension.ts        shared activation, used by both entry points
-  node/               desktop entry point (package.json "main") and Azure CLI sign-in (runs `az`)
+  node/               desktop entry point (package.json "main"), Azure CLI sign-in (runs `az`), and the
+                      Linux backstop for VS Code's file watcher (folderTreeWatcher.ts, issue #17)
   web/                web entry point (package.json "browser")
   constants.ts        command IDs and the setting prefix
   auth/               sign-in methods (Azure CLI is in node/), their settings (extension state, never settings files), token claims

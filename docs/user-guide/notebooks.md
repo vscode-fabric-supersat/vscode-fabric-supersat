@@ -16,7 +16,7 @@ Notebooks are kept as files in your project and identified by **name**; no Fabri
 
 - **Either file opens in the notebook editor.** Use **Reopen Editor With… → Text Editor** to see the raw file. Fabric Git integration's own `<Name>.Notebook/notebook-content.py` files open in it too, but commands work only on notebooks in `src/Notebooks`.
 - **Saving either file updates the other**, keeping the outputs of cells you didn't change.
-- **The `.py` is the source of truth.** When it changes outside the editor (for example, `git pull` or a branch switch), or at startup, the `.ipynb` is rebuilt to match it, keeping outputs. A `.py` with no cells never replaces an `.ipynb` that has some.
+- **The `.py` is the source of truth.** When it changes outside the editor (for example, `git pull` or a branch switch), or at startup, the `.ipynb` is rebuilt to match it, keeping outputs. A `.py` with no cells never replaces an `.ipynb` that has some. In WSL, on a Windows drive (`/mnt/c/…`), changes made by Windows programs aren't seen until VS Code starts again: WSL doesn't pass them on.
 - **Only code and markdown cells**, as in Fabric. Change any other cell (for example, a Jupyter raw cell) to code or markdown, or delete it.
 - **Toolbar buttons show only their icons**: the extension sets the default of `notebook.globalToolbarShowLabel` to `never`, which applies to every notebook toolbar. Set it to `always` or `dynamic` to bring the labels back.
 

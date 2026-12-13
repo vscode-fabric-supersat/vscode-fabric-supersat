@@ -16,6 +16,7 @@ import {
 import { NonFabricCellsError } from '../notebooks/format';
 import { reportError } from '../util/errors';
 import { projectRoot } from '../util/localState';
+import { watchFiles } from '../util/fileWatcher';
 import { getLogger } from '../util/logger';
 import type { Feature } from './feature';
 import { ActionNeededError } from '../util/errorFix';
@@ -139,7 +140,7 @@ export class NotebookSync implements vscode.Disposable {
     if (!root) {
       return;
     }
-    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, 'src/Notebooks/*/*.py'));
+    const watcher = watchFiles(new vscode.RelativePattern(root, 'src/Notebooks/*/*.py'));
     const onChange = (uri: vscode.Uri) => {
       clearTimeout(this.pending.get(uri.toString()));
       this.pending.set(

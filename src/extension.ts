@@ -16,6 +16,7 @@ import { NotebookSettings } from './notebooks/notebookSettings';
 import { ProjectSettings } from './workspace/projectSettings';
 import { showWorkspacePicker, WorkspaceService } from './workspace/service';
 import { notify } from './util/notify';
+import { type FolderTreeWatch, setFolderTreeWatch } from './util/fileWatcher';
 
 /** What differs between the desktop (Node.js) and web (browser) builds. */
 export interface Platform {
@@ -24,6 +25,8 @@ export interface Platform {
   platformTokenProviders(context: vscode.ExtensionContext): TokenProvider[];
   /** Appends to a local file, where the platform can (see `setFileAppender`). */
   readonly appendFile?: FileAppender;
+  /** A backstop for VS Code's file watcher, which misses new folders on Linux (see `util/fileWatcher.ts`). */
+  readonly watchFolderTree?: FolderTreeWatch;
 }
 
 /**
@@ -35,6 +38,7 @@ export function createExtension(platform: Platform) {
   return {
     async activate(context: vscode.ExtensionContext): Promise<void> {
       setFileAppender(platform.appendFile);
+      setFolderTreeWatch(platform.watchFolderTree);
       const logger = getLogger();
       logger.info(`Activating ${platform.name} build (${vscode.env.appName}, ${vscode.UIKind[vscode.env.uiKind]})`);
 

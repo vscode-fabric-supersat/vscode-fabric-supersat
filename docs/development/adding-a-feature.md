@@ -13,6 +13,7 @@
    - **Commands:** register with `registerCommand(id, title, handler)` from `src/util/commands.ts`, not `vscode.commands.registerCommand`, so they log their Starting and Finished lines. If a notification's button starts more Fabric work after the command has ended, run it with `runAsCommand` (same file) so it gets its own Starting and Finished lines.
    - **Messages:** show them only with `notify` and `ask` from `src/util/notify.ts` (lint rejects `vscode.window.show…Message`), so the log has everything the user was told or asked; don't also log the same text. Don't await `notify`: a notification with buttons stays open until it's clicked or closed, and the command wouldn't finish until then. Use `ask` with `{ modal: true }` when the command needs the answer to go on.
    - **Errors:** report them with `reportError` (see [Errors and Warnings](errors-and-warnings.md)).
+   - **File watchers:** watch folder trees with `watchFiles` from `src/util/fileWatcher.ts`, not `vscode.workspace.createFileSystemWatcher`: on Linux, VS Code's watcher misses folders created while it runs, and `watchFiles` adds a backstop for them (issue #17).
    - **History:** record each change to an item (download, upload, delete in Fabric, publish), whether it worked or not, with `recordHistory`.
 2. Add it to the array in `src/features/index.ts`.
 3. Declare its commands, settings, views and so on under `contributes` in `package.json`, and add the IDs to `src/constants.ts`.
