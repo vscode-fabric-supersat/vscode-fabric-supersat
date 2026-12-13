@@ -1,7 +1,5 @@
 # Fabric Supersat
 
-[![Tests](https://img.shields.io/endpoint?url=https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/v0.1/tests.json)](#test-results)
-
 Fabric Supersat supports a source code first approach, as shown in Figure 1.
 
 <img src="./images/usage-example.png" width="632" alt="Diagram: a Git source control provider is the source of truth. CI deploys it to a Test workspace, and CD deploys it to a Production workspace when the tests pass. Developers fetch from and push to Git from VS Code, one feature branch each, where the Fabric Supersat extension keeps a local copy and runs it on a local or remote kernel. Each VS Code runs and syncs with a shared Development workspace.">
@@ -97,13 +95,13 @@ For contributors: [Development](https://vscode-fabric-supersat.github.io/vscode-
 
 ## Test Results
 
-Run on Linux (headless, with `xvfb-run`). The desktop, web and package tests run in CI, and a failing test stops the build; the badge at the top shows the counts of this version's newest release. The live tests are run by hand.
+Run on Linux (headless, with `xvfb-run`). The desktop, web and package tests run in CI, and a failing test stops the build; their badges show the counts of this version's newest release, and link to the CI runs. The live tests are run by hand.
 
 | Suite | Command | Runs | Result | Date |
 | --- | --- | --- | --- | --- |
-| Desktop | `xvfb-run -a npm test` | Shared, desktop-only and folder tests in the current VS Code release and in 1.100.0 (the oldest supported), in CI on Ubuntu | [Build VSIX runs](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) | Every push and pull request |
-| Web | `npm run test:web` | Shared and folder tests in headless Chromium, in CI on Ubuntu | [Build VSIX runs](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) | Every push and pull request |
-| Package | `xvfb-run -a npm run test:vsix -- <file.vsix>` | The `.vsix` just built, installed into the current VS Code release: it activates and registers its commands, in CI on Ubuntu | [Build VSIX runs](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) | Every push and pull request |
+| Desktop | `xvfb-run -a npm test` | Shared, desktop-only and folder tests in the current VS Code release and in 1.100.0 (the oldest supported), in CI on Ubuntu | [![Desktop, current VS Code](https://img.shields.io/endpoint?url=https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/v0.1/tests-desktop-ubuntu-stable.json)](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) [![Desktop, VS Code 1.100.0](https://img.shields.io/endpoint?url=https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/v0.1/tests-desktop-ubuntu-1.100.0.json)](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) | Every push and pull request |
+| Web | `npm run test:web` | Shared and folder tests in headless Chromium, in CI on Ubuntu | [![Web](https://img.shields.io/endpoint?url=https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/v0.1/tests-web-ubuntu-stable.json)](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) | Every push and pull request |
+| Package | `xvfb-run -a npm run test:vsix -- <file.vsix>` | The `.vsix` just built, installed into the current VS Code release: it activates and registers its commands, in CI on Ubuntu | [![Package](https://img.shields.io/endpoint?url=https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/v0.1/tests-package-ubuntu-stable.json)](https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/actions/workflows/build-vsix.yml) | Every push and pull request |
 | Live | `xvfb-run -a npm run test:live` | The extension's commands against three real Fabric workspaces, in VS Code 1.149.1 ([opt-in](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/development/tests#live-tests)) | 45 passing, 0 failing, 1 skipped (Publish Environment, without `FABRIC_LIVE_PUBLISH=1`; with `FABRIC_LIVE_SAME_NAME=1`) | 2026-12-08 |
 | Live, web | `npm run test:live-web` | The same live tests in VS Code for the Web, in headless Chromium, signed in with a pasted token ([opt-in](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/development/tests#live-tests)) | 45 passing, 0 failing, 1 skipped (Publish Environment, without `FABRIC_LIVE_PUBLISH=1`; with `FABRIC_LIVE_SAME_NAME=1`) | 2026-12-08 |
 | Live fixtures | `npm run test:live-update-fixtures` | Test fixtures made in a real Fabric workspace from recipes, and compared with the generated ones ([opt-in](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/development/tests#live-tests)) | 26 samples captured, 0 failing; no fixture changed | 2026-12-08 |

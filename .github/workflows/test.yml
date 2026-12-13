@@ -7,10 +7,26 @@ name: Tests
 # - npm run test:web (if web): the shared tests, then the folder tests, in headless Chromium.
 # Both run against a fake Fabric and an in-memory file system: no secrets, so safe for forks' pull
 # requests. The live tests need a Fabric capacity and a signed-in account, and stay manual.
+# It can also be run by hand (Actions > Tests > Run workflow), with the same inputs; only those runs
+# are listed under Tests, the called ones are jobs of their Build VSIX run.
 # Each step's whole output is in the job log; mocha writes it without colour codes.
 
 on:
   workflow_call:
+    inputs:
+      os:
+        description: 'The runner, such as ubuntu-latest'
+        type: string
+        default: ubuntu-latest
+      vscode-version:
+        description: 'The VS Code version the desktop tests run in: stable, or a version such as 1.100.0'
+        type: string
+        default: stable
+      web:
+        description: 'Run the web tests too'
+        type: boolean
+        default: true
+  workflow_dispatch:
     inputs:
       os:
         description: 'The runner, such as ubuntu-latest'
@@ -103,26 +119,23 @@ jobs:
         shell: bash
         run: npm run test:web 2>&1 | tee "$RUNNER_TEMP/web.log"
 
-      # The counts for the test results badge and the release notes (written by the Release workflow,
-      # see docs/development/releases.md): the sum of mocha's "N passing" lines, one per run.
+      # The counts for the README's test results badges and the release notes (written by the Release
+      # workflow, see scripts/test-badges.mjs and docs/development/releases.md): one row per suite,
+      # the sum of mocha's "N passing" lines.
       - name: Count the tests
         shell: bash
         env:
           OS: ${{ inputs.os }}
+          CHANNEL: ${{ inputs.vscode-version }}
           VSCODE: ${{ steps.vscode.outputs.version }}
+          WEB: ${{ inputs.web }}
         run: |
-          count() {
-            if [ -f "$RUNNER_TEMP/$1.log" ]; then
-              awk -v w="$2" '$1 ~ /^[0-9]+$/ && $2 == w && ($3 == "" || $3 ~ /^\(/) { s += $1 } END { print s + 0 }' "$RUNNER_TEMP/$1.log"
-            else
-              echo null
+          {
+            node scripts/test-badges.mjs count desktop "$OS" "$CHANNEL" "$VSCODE" "$RUNNER_TEMP/desktop.log"
+            if [ "$WEB" = true ]; then
+              node scripts/test-badges.mjs count web "$OS" stable - "$RUNNER_TEMP/web.log"
             fi
-          }
-          jq -n --arg os "$OS" --arg vscode "$VSCODE" \
-            --argjson desktop "$(count desktop passing)" --argjson desktopPending "$(count desktop pending)" \
-            --argjson web "$(count web passing)" --argjson webPending "$(count web pending)" \
-            '{ os: $os, vscode: $vscode, desktop: { passing: $desktop, pending: $desktopPending }, web: (if $web == null then null else { passing: $web, pending: $webPending } end) }' \
-            | tee "$RUNNER_TEMP/test-counts.json"
+          } | jq -s . | tee "$RUNNER_TEMP/test-counts.json"
 
       - name: Upload the counts
         uses: actions/upload-artifact@v7

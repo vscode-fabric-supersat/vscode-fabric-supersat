@@ -54,14 +54,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # README.md's test results badge reads vX.Y/tests.json on the docs site, for package.json's
-      # X.Y (see docs/development/releases.md): raising the version changes both.
-      - name: Check the test results badge
+      # README.md's test results badges read vX.Y/tests-<row>.json on the docs site, for package.json's
+      # X.Y (see docs/development/releases.md): raising the minor version changes them all.
+      - name: Check the test results badges
         run: |
           minor=v$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
-          found=$(grep -oE 'github\.io/vscode-fabric-supersat/v[0-9]+\.[0-9]+/tests\.json' README.md | cut -d/ -f3 | sort -u | paste -sd ' ')
+          found=$(grep -oE 'github\.io/vscode-fabric-supersat/v[0-9]+\.[0-9]+/tests[a-z0-9.-]*\.json' README.md | cut -d/ -f3 | sort -u | paste -sd ' ')
           if [ "$found" != "$minor" ]; then
-            echo "::error file=README.md::The test results badge should read $minor/tests.json (package.json's version), not ${found:-nothing}."
+            echo "::error file=README.md::The test results badges should read $minor/tests-<row>.json (package.json's version), not ${found:-nothing}."
             exit 1
           fi
 
@@ -87,12 +87,30 @@ jobs:
       # source, can't: a file .vscodeignore leaves out, a problem in the minified build. Before the
       # upload, so a failing package is never uploaded, and Release finds exactly one .vsix per run.
       - name: Desktop VS Code
+        id: vscode
         uses: ./.github/actions/desktop-vscode
 
       - name: Smoke test the .vsix
+        shell: bash # pipefail: tee keeps the output for the counts
         env:
           VSIX: ${{ steps.package.outputs.vsix }}
-        run: xvfb-run -a npm run test:vsix -- "$VSIX"
+        run: xvfb-run -a npm run test:vsix -- "$VSIX" 2>&1 | tee "$RUNNER_TEMP/package.log"
+
+      # The Package row's counts, for its test results badge (as in test.yml).
+      - name: Count the smoke tests
+        shell: bash
+        env:
+          VSCODE: ${{ steps.vscode.outputs.version }}
+        run: |
+          node scripts/test-badges.mjs count package ubuntu-latest stable "$VSCODE" "$RUNNER_TEMP/package.log" |
+            jq -s . | tee "$RUNNER_TEMP/test-counts.json"
+
+      - name: Upload the counts
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-counts-package
+          path: ${{ runner.temp }}/test-counts.json
+          if-no-files-found: error
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v7

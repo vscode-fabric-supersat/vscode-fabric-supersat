@@ -8,8 +8,8 @@ name: Build Docs
 # - called by the Release workflow with a version tag: push vX.Y/ for a final release (and latest/
 #   if it's the newest), or vX.Y-beta.N/ for a beta (vX.Y.Z-beta.N);
 # - run by hand: push the version given (dev or a version tag), for example to rebuild one.
-# Every build also writes the test results badge's file, vX.Y/tests.json (see scripts/docs-site.mjs):
-# from the Release workflow's counts, else kept as it is, else "pending".
+# Every build also writes the test results badges' files, vX.Y/tests*.json (see scripts/docs-site.mjs):
+# from the Release workflow's counts, else kept as they are, else "pending".
 
 on:
   pull_request:
@@ -45,8 +45,8 @@ on:
         description: 'Version tag to deploy, such as v0.1.0 or v0.1.0-beta.1'
         type: string
         required: true
-      tests-badge:
-        description: "The release's test results badge, a shields.io endpoint badge's JSON, for vX.Y/tests.json"
+      tests-badges:
+        description: "The release's test results badges, shields.io endpoint badges' JSON by file name, for vX.Y/"
         type: string
         default: ''
   workflow_dispatch:
@@ -126,7 +126,7 @@ jobs:
 
       - name: Build ${{ env.VERSION }}
         env:
-          TESTS_BADGE: ${{ inputs.tests-badge }}
+          TESTS_BADGES: ${{ inputs.tests-badges }}
         run: npm run docs:site -- build "$RUNNER_TEMP/site" "$VERSION"
 
       - name: Push to gh-pages

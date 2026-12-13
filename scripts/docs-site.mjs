@@ -15,11 +15,13 @@
 //                 "betas" are the open ones, folder to tag: a final release of a beta's version (or a
 //                 newer one) closes it. A closed beta's folder stays, for links to it.
 //   index.html    redirects to latest/; 404.html: latest/'s; .nojekyll: no Jekyll on GitHub Pages
-//   vX.Y/tests.json  the test results badge's data (README.md: a shields.io endpoint badge), for
-//                 package.json's minor version: written by every build, before that minor's release
-//                 too (then it's the only file in vX.Y/, and versions.json doesn't list it). Given in
-//                 TESTS_BADGE by the Release workflow, for each beta and final release; otherwise the
-//                 one there is kept (a build empties the folder it builds), or "pending" if none.
+//   vX.Y/tests*.json the test results badges' data (README.md's Test Results table: shields.io
+//                 endpoint badges, see scripts/test-badges.mjs), for package.json's minor version:
+//                 written by every build, before that minor's release too (then they're the only files
+//                 in vX.Y/, and versions.json doesn't list it). Given in TESTS_BADGES by the Release
+//                 workflow, for each beta and final release; otherwise the ones there are kept (a
+//                 build empties the folder it builds); a badge README.md shows with neither is
+//                 "pending", and so is tests.json (the badge in v0.1.0's README).
 //
 // `build` builds the docs in this working tree as the given version: check out the version's tag to
 // build it. A version's folder is only written when that version is built, so older folders
@@ -29,6 +31,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BADGE_FILE, isEndpointBadge, pendingBadge } from './test-badges.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = '/vscode-fabric-supersat/'; // the GitHub Pages project site's path
@@ -122,7 +125,7 @@ function build(version) {
     }
   }
 
-  const badge = testsBadge();
+  const badges = testsBadges();
 
   fs.mkdirSync(site, { recursive: true });
   for (const [folder, ref, label] of builds) {
@@ -139,7 +142,7 @@ function build(version) {
     }
   }
 
-  badge.write();
+  badges.write();
   fs.writeFileSync(versionsFile, JSON.stringify(versions, null, 2) + '\n');
   fs.writeFileSync(path.join(site, 'index.html'), [
     '<!DOCTYPE html>',
@@ -158,36 +161,51 @@ function build(version) {
 }
 
 /**
- * The test results badge's file, vX.Y/tests.json for package.json's version: read before the build
+ * The test results badges' files, vX.Y/tests*.json for package.json's version: read before the build
  * (which may empty vX.Y/), written after it.
  */
-function testsBadge() {
+function testsBadges() {
   const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const minor = `v${version.split('.').slice(0, 2).join('.')}`;
-  const file = path.join(site, minor, 'tests.json');
-  const valid = (json) => {
+  const folder = path.join(site, minor);
+  const parse = (json) => {
     try {
-      const badge = JSON.parse(json);
-      return badge?.schemaVersion === 1 && typeof badge.label === 'string' && typeof badge.message === 'string';
+      return JSON.parse(json);
     } catch {
-      return false;
+      return undefined;
     }
   };
-  // Empty when not given (the workflow sets TESTS_BADGE either way).
-  let json = process.env.TESTS_BADGE || undefined;
-  if (json !== undefined && !valid(json)) {
-    throw new Error(`TESTS_BADGE isn't a shields.io endpoint badge: ${json}`);
+
+  // The ones there, then the ones README.md shows (and tests.json) as pending if missing, then the
+  // ones given (empty when not given: the workflow sets TESTS_BADGES either way).
+  const badges = {};
+  for (const file of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
+    const badge = BADGE_FILE.test(file) ? parse(fs.readFileSync(path.join(folder, file), 'utf8')) : undefined;
+    if (isEndpointBadge(badge)) {
+      badges[file] = badge;
+    }
   }
-  if (json === undefined && fs.existsSync(file)) {
-    const kept = fs.readFileSync(file, 'utf8');
-    json = valid(kept) ? kept : undefined;
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const shown = [...readme.matchAll(new RegExp(`/vscode-fabric-supersat/${minor.replace('.', '\\.')}/(tests[a-z0-9.-]*\\.json)`, 'g'))]
+    .map(m => m[1]);
+  for (const file of ['tests.json', ...shown]) {
+    badges[file] ??= pendingBadge(file === 'tests.json' ? `tests · ${minor}` : minor);
   }
-  json ??= JSON.stringify({ schemaVersion: 1, label: `tests · ${minor}`, message: 'pending', color: 'lightgrey' });
+  const given = process.env.TESTS_BADGES ? parse(process.env.TESTS_BADGES) : {};
+  if (typeof given !== 'object' || given === null ||
+    !Object.entries(given).every(([file, badge]) => BADGE_FILE.test(file) && isEndpointBadge(badge))) {
+    throw new Error(`TESTS_BADGES isn't shields.io endpoint badges by file name: ${process.env.TESTS_BADGES}`);
+  }
+  Object.assign(badges, given);
+
   return {
     write() {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, json.trimEnd() + '\n');
-      console.log(`Test results badge, ${minor}/tests.json: ${json.trim()}`);
+      fs.mkdirSync(folder, { recursive: true });
+      for (const [file, badge] of Object.entries(badges).sort()) {
+        const json = JSON.stringify(badge);
+        fs.writeFileSync(path.join(folder, file), json + '\n');
+        console.log(`Test results badge, ${minor}/${file}: ${json}`);
+      }
     },
   };
 }

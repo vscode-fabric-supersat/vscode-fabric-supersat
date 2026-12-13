@@ -12,9 +12,10 @@ name: Release
 # Both are on main only. The .vsix is built once, by the Build VSIX workflow on main's push of that
 # commit: a beta is that .vsix stamped with the beta version (scripts/vsix-version.py), a final
 # release is that .vsix as built (checked to be the beta's build). Nothing is built here.
-# The test counts of that Build VSIX run go in the release notes and in the test results badge's
-# file, vX.Y/tests.json on the docs site (README.md shows it): for each beta, and for the final
-# release (the same run as its beta, so the same counts).
+# The test counts of that Build VSIX run go in the release notes and in the test results badges'
+# files, vX.Y/tests-<row>.json on the docs site (README.md's Test Results table shows them, see
+# scripts/test-badges.mjs): for each beta, and for the final release (the same run as its beta, so
+# the same counts).
 
 on:
   workflow_run:
@@ -45,7 +46,7 @@ jobs:
       actions: read # to download the CI build
     outputs:
       tag: ${{ steps.check.outputs.tag }}
-      badge: ${{ steps.tests.outputs.badge }}
+      badges: ${{ steps.tests.outputs.badges }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -135,9 +136,8 @@ jobs:
           echo "vsix=${found[0]}" >> "$GITHUB_OUTPUT"
           echo "run=$id" >> "$GITHUB_OUTPUT"
 
-      # From the test jobs' counts (.github/workflows/test.yml): the badge, as a shields.io endpoint
-      # badge's JSON, and a line for the release notes. Distinct tests: the most any desktop job ran
-      # (the web tests and the other VS Code versions run the same tests again).
+      # From the test jobs' counts (.github/workflows/test.yml, and the build job's smoke test): the
+      # badges, as shields.io endpoint badges' JSON by file name, and a line for the release notes.
       - name: Count the tests
         id: tests
         if: steps.check.outputs.tag
@@ -150,29 +150,10 @@ jobs:
             echo "::error::No test counts in run $RUN."
             exit 1
           fi
-          counts=$(jq -s '{
-            passing: (map(.desktop.passing) | max),
-            pending: (map(.desktop.pending) | max),
-            web: (map(.web.passing // empty) | max),
-            vscode: (map(.vscode) | unique | sort_by(split(".") | map(tonumber)) | reverse),
-            os: (map(.os | split("-")[0] | {ubuntu: "Ubuntu", windows: "Windows", macos: "macOS"}[.] // .) | unique)
-          }' "${files[@]}")
-          echo "$counts"
-          badge=$(echo "$counts" | jq -c --arg tag "$TAG" '{
-            schemaVersion: 1,
-            label: "tests · \($tag)",
-            message: ("\(.passing) passing" + (if .pending > 0 then ", \(.pending) skipped" else "" end)),
-            color: "brightgreen"
-          }')
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN"
-          line=$(echo "$counts" | jq -r --arg url "$url" '
-            "**Tests:** \(.passing) passing in desktop VS Code \(.vscode | join(" and "))" +
-            (if .web then ", \(.web) of them in VS Code for the Web too" else "" end) +
-            ", on \(.os | join(" and ")); the packaged `.vsix` installed and smoke tested ([CI run](\($url)))."')
-          echo "$badge"
-          echo "$line"
-          echo "badge=$badge" >> "$GITHUB_OUTPUT"
-          echo "$line" > "$RUNNER_TEMP/tests.md"
+          result=$(node scripts/test-badges.mjs release "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" "${files[@]}")
+          echo "$result" | jq .
+          echo "badges=$(echo "$result" | jq -c .badges)" >> "$GITHUB_OUTPUT"
+          echo "$result" | jq -r .notes > "$RUNNER_TEMP/tests.md"
 
       # vscode-fabric-supersat-<version>.vsix: the final release ships the CI build as it is; a beta
       # ships it with the beta's version stamped in.
@@ -269,4 +250,4 @@ jobs:
     uses: ./.github/workflows/build-docs.yml
     with:
       version: ${{ needs.release.outputs.tag }}
-      tests-badge: ${{ needs.release.outputs.badge }}
+      tests-badges: ${{ needs.release.outputs.badges }}

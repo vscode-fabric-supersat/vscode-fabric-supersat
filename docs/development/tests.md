@@ -24,7 +24,7 @@ The Build VSIX workflow runs these on every push and pull request, on Ubuntu (`.
 - `npm test` in VS Code 1.100.0, the oldest release `engines.vscode` in `package.json` allows (raise both together). If it passes while the current release fails, VS Code changed;
 - `npm run test:vsix` on the `.vsix` it just built, which the other tests can't check: they run the development build from source.
 
-They're blocking: no `.vsix` is uploaded, and so no beta released, unless they all pass. Each release's counts are in its release notes and the README's test results badge (see [Releases](releases.md)). The [live tests](#live-tests) and the fixture updates aren't run in CI: run them by hand, and record their results in the [Test Results](../../README.md#test-results) table. Run the desktop and web tests locally before pushing too; for an older VS Code, `xvfb-run -a npm test -- --code-version 1.100.0`.
+They're blocking: no `.vsix` is uploaded, and so no beta released, unless they all pass. Each release's counts are in its release notes and the badges in the README's [Test Results](../../README.md#test-results) table (see [Releases](releases.md)). The [live tests](#live-tests) and the fixture updates aren't run in CI: run them by hand, and record their results in the [Test Results](../../README.md#test-results) table. Run the desktop and web tests locally before pushing too; for an older VS Code, `xvfb-run -a npm test -- --code-version 1.100.0`.
 
 ## Running Tests on Headless Linux
 
