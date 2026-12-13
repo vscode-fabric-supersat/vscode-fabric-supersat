@@ -13,5 +13,13 @@ export default defineConfig([
   // No folder is open.
   { label: 'shared', files: ['out/test/suite/**/*.test.js', 'out/test/node/**/*.test.js'], mocha },
   // folder/: tests that need a project folder open (also run in the browser by `npm run test:web`).
-  { label: 'folder', files: 'out/test/folder/**/*.test.js', workspaceFolder: folder, mocha },
+  // The extension's debug lines too (e.g. what its file watchers saw), in the log it copies to the
+  // folder: CI shows it when a folder test fails.
+  {
+    label: 'folder',
+    files: 'out/test/folder/**/*.test.js',
+    workspaceFolder: folder,
+    launchArgs: ['--log', 'vscode-fabric-supersat.vscode-fabric-supersat:debug'],
+    mocha,
+  },
 ]);

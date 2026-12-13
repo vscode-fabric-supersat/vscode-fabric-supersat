@@ -57,13 +57,16 @@ suite('Notebook names, in an open project folder', () => {
   /**
    * Writes `uri` as a change on disk, again until the extension's log says `text`. VS Code
    * (seen in 1.150) can lose the events of changes made just after the extension starts, before
-   * its file watchers are ready; a write after that is seen.
+   * its file watchers are ready; a write after that is seen. Each write after the first adds a
+   * comment, so it's a change: the extension ignores a file written again as it last read it.
    */
-  const writeUntilLogged = (uri: vscode.Uri, content: string, text: string) =>
-    until(`the log to say "${text}"`, async () => {
-      await write(uri, content);
+  const writeUntilLogged = (uri: vscode.Uri, content: string, text: string) => {
+    let writes = 0;
+    return until(`the log to say "${text}"`, async () => {
+      await write(uri, writes++ ? `${content}# written again (${writes})\n` : content);
       return until(`the log to say "${text}"`, () => says(text), 3_000).catch(() => undefined);
     });
+  };
 
   suiteSetup(async () => {
     const folder = vscode.workspace.workspaceFolders?.[0];
