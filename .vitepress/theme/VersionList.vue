@@ -4,7 +4,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useData } from 'vitepress'
-import { versions, loadVersions, pageInVersion, siteRoot } from './versions'
+import { versions, loadVersions, goToVersion } from './versions'
 
 const { site } = useData()
 const base = site.value.base
@@ -19,20 +19,11 @@ const items = computed(() => {
   list.push({ text: 'dev (unreleased)', folder: 'dev' })
   return list
 })
-
-async function go(folder: string) {
-  const root = siteRoot(base)
-  const target = root + folder + '/' + pageInVersion(base)
-  const page = target.split('#')[0]
-  const exists = await fetch(page.endsWith('/') ? page : page + '.html', { method: 'HEAD' })
-    .then(r => r.ok, () => false)
-  location.href = exists ? target : root + folder + '/'
-}
 </script>
 
 <template>
   <div class="version-list">
-    <button v-for="i in items" :key="i.folder" type="button" @click="go(i.folder)">{{ i.text }}</button>
+    <button v-for="i in items" :key="i.folder" type="button" @click="goToVersion(base, i.folder)">{{ i.text }}</button>
     <p v-if="!items.length">Only {{ base.split('/').at(-2) }}, locally</p>
   </div>
 </template>

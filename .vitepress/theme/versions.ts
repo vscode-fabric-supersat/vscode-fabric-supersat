@@ -34,3 +34,14 @@ export function loadVersions(base: string): Promise<void> {
 export function pageInVersion(base: string): string {
   return location.pathname.slice(base.length) + location.hash
 }
+
+/** Goes to this page (and #anchor) in another version folder, or to its home page if it has no
+ *  such page (a page new since that version). */
+export async function goToVersion(base: string, folder: string): Promise<void> {
+  const root = siteRoot(base)
+  const target = root + folder + '/' + pageInVersion(base)
+  const page = target.split('#')[0]
+  const exists = await fetch(page.endsWith('/') ? page : page + '.html', { method: 'HEAD' })
+    .then(r => r.ok, () => false)
+  location.href = exists ? target : root + folder + '/'
+}
