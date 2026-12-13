@@ -2,7 +2,7 @@
   "name": "vscode-fabric-supersat",
   "displayName": "Fabric Supersat",
   "description": "A Microsoft Fabric VS Code extension that takes a source code first approach.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "vscode-fabric-supersat",
   "license": "MIT",
   "icon": "icon.png",
