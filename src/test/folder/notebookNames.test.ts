@@ -54,45 +54,6 @@ suite('Notebook names, in an open project folder', () => {
   const says = async (text: string) => ((await read(file('.fabric-supersat', 'diagnostics', 'fabric-supersat.log'))).includes(text) ? true : undefined);
   /** Waits for the extension's log to say `text`. */
   const logged = (text: string) => until(`the log to say "${text}"`, () => says(text));
-  /**
-   * Writes `uri` as a change on disk, again every 3s until the extension's log says `text`, for up
-   * to `ms`. Each write after the first adds a comment, so it's a change: the extension ignores a
-   * file written again as it last read it. The test output says when each write was made, and
-   * which one was seen.
-   *
-   * VS Code 1.150 can report no changes in a folder made after its file watchers started (seen in
-   * CI for the whole 60s, while changes in folders that were already there were reported). To
-   * confirm it, each write after the first also changes `control`, a file in a folder that was
-   * already there, and the output says how many of those changes the extension's debug lines saw.
-   */
-  const writeUntilLogged = async (uri: vscode.Uri, content: string, text: string, control: vscode.Uri, ms = 60_000) => {
-    const start = Date.now();
-    const elapsed = () => `+${((Date.now() - start) / 1000).toFixed(1)}s`;
-    const times: string[] = [];
-    let controls = 0;
-    const controlSeen = `${vscode.workspace.asRelativePath(control)} changed on disk: from outside`;
-    const log = () => read(file('.fabric-supersat', 'diagnostics', 'fabric-supersat.log')).catch(() => '');
-    const before = (await log()).split(controlSeen).length;
-    const report = async (outcome: string) => {
-      const seen = (await log()).split(controlSeen).length - before;
-      return `${uri.path.split('/').pop()} written at ${times.join(', ')}; ${outcome}` +
-        (controls ? `; ${control.path.split('/').pop()} (a folder already there) changed ${controls} times, seen ${seen}` : '');
-    };
-    try {
-      await until(`the log to say "${text}"`, async () => {
-        times.push(elapsed());
-        await write(uri, times.length > 1 ? `${content}# written again (${times.length})\n` : content);
-        if (times.length > 1) {
-          controls++;
-          await write(control, `${(await read(control)).replace(/# control change \(\d+\)\n$/, '')}# control change (${controls})\n`);
-        }
-        return until(`the log to say "${text}"`, () => says(text), 3_000).catch(() => undefined);
-      }, ms);
-    } catch (err) {
-      throw new Error(`${err instanceof Error ? err.message : String(err)}; ${await report('none seen')}`);
-    }
-    console.log(`      ${await report(`seen after write ${times.length}, at ${elapsed()}`)}`);
-  };
 
   suiteSetup(async () => {
     const folder = vscode.workspace.workspaceFolders?.[0];
@@ -138,14 +99,12 @@ suite('Notebook names, in an open project folder', () => {
     await until('Shared.yaml to be deleted', async () => (await vscode.workspace.fs.stat(uri).then(() => false, () => true)) || undefined);
   });
 
-  test('a <Name>.yaml changed on disk that disagrees with the header is warned about', async function () {
-    this.timeout(75_000); // writeUntilLogged's 60s, and the writes before it
+  // The notebook's folder is new: on Linux, VS Code's watcher can miss a folder made while it
+  // runs, and the extension's backstop for it must see the first write (issue #17; Desktop and
+  // Web Rules > File Watching on Linux).
+  test('a <Name>.yaml changed on disk that disagrees with the header is warned about', async () => {
     await write(notebook('Clean', '.py'), FABRIC_CICD_EXAMPLE_PY);
-    await writeUntilLogged(
-      notebook('Clean', '.yaml'),
-      'defaultLakehouse:\n  name: "WithoutSchema"\n  workspace: "Sales Test"\n',
-      'Notebook "Clean" changed on disk: the names in Clean.yaml don\'t match its .py header',
-      notebook('Load', '.yaml'),
-    );
+    await write(notebook('Clean', '.yaml'), 'defaultLakehouse:\n  name: "WithoutSchema"\n  workspace: "Sales Test"\n');
+    await logged('Notebook "Clean" changed on disk: the names in Clean.yaml don\'t match its .py header');
   });
 });
