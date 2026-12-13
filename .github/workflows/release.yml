@@ -84,7 +84,7 @@ jobs:
             [[ "$PUSHED_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-beta\.[0-9]+)?$ ]] ||
               fail "Not a version tag: $PUSHED_TAG. Push vX.Y.Z for a final release."
             [ -z "${BASH_REMATCH[2]}" ] ||
-              fail "Betas are made for each successful build on main, not by pushing a tag: delete $PUSHED_TAG."
+              fail "Betas are made for each successful build on main, not by pushing a tag: delete $PUSHED_TAG (the VersionTagsProtect ruleset must be disabled to delete it)."
             [ "${BASH_REMATCH[1]}" = "$version" ] || fail "package.json's version is $version, not ${BASH_REMATCH[1]}."
             tag=$PUSHED_TAG
             beta=
