@@ -55,17 +55,27 @@ suite('Notebook names, in an open project folder', () => {
   /** Waits for the extension's log to say `text`. */
   const logged = (text: string) => until(`the log to say "${text}"`, () => says(text));
   /**
-   * Writes `uri` as a change on disk, again until the extension's log says `text`. VS Code
-   * (seen in 1.150) can lose the events of changes made just after the extension starts, before
-   * its file watchers are ready; a write after that is seen. Each write after the first adds a
-   * comment, so it's a change: the extension ignores a file written again as it last read it.
+   * Writes `uri` as a change on disk, again every 3s until the extension's log says `text`, for up
+   * to `ms`. VS Code 1.150 can report no file changes at all for a while after the extension
+   * starts, before its file watchers are ready: seen in CI for 3s to more than 15s. Each write
+   * after the first adds a comment, so it's a change: the extension ignores a file written again
+   * as it last read it. The test output says when each write was made, and which one was seen,
+   * to show how long the watchers took.
    */
-  const writeUntilLogged = (uri: vscode.Uri, content: string, text: string) => {
-    let writes = 0;
-    return until(`the log to say "${text}"`, async () => {
-      await write(uri, writes++ ? `${content}# written again (${writes})\n` : content);
-      return until(`the log to say "${text}"`, () => says(text), 3_000).catch(() => undefined);
-    });
+  const writeUntilLogged = async (uri: vscode.Uri, content: string, text: string, ms = 60_000) => {
+    const start = Date.now();
+    const times: string[] = [];
+    const report = () => `${uri.path.split('/').pop()} written at ${times.join(', ')}`;
+    try {
+      await until(`the log to say "${text}"`, async () => {
+        times.push(`+${((Date.now() - start) / 1000).toFixed(1)}s`);
+        await write(uri, times.length > 1 ? `${content}# written again (${times.length})\n` : content);
+        return until(`the log to say "${text}"`, () => says(text), 3_000).catch(() => undefined);
+      }, ms);
+    } catch (err) {
+      throw new Error(`${err instanceof Error ? err.message : String(err)}; ${report()}, none seen`);
+    }
+    console.log(`      ${report()}; seen after write ${times.length}, at +${((Date.now() - start) / 1000).toFixed(1)}s`);
   };
 
   suiteSetup(async () => {
@@ -112,7 +122,8 @@ suite('Notebook names, in an open project folder', () => {
     await until('Shared.yaml to be deleted', async () => (await vscode.workspace.fs.stat(uri).then(() => false, () => true)) || undefined);
   });
 
-  test('a <Name>.yaml changed on disk that disagrees with the header is warned about', async () => {
+  test('a <Name>.yaml changed on disk that disagrees with the header is warned about', async function () {
+    this.timeout(75_000); // writeUntilLogged's 60s, and the writes before it
     await write(notebook('Clean', '.py'), FABRIC_CICD_EXAMPLE_PY);
     await writeUntilLogged(
       notebook('Clean', '.yaml'),
