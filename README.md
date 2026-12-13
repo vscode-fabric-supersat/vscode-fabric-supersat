@@ -19,9 +19,8 @@ Figure 1: Fabric Supersat Usage Example
 ## Quality Assurances
 
 - Uses Microsoft Fabric Public APIs.
-- Extensive test suite.
-- Automated tests and builds in GitHub ephemeral environment.
-- GitHub Security and Quality alerts.
+- GitHub Security and Quality alerts monitored and fixed.
+- CI/CD automated test, build, and release using GitHub Actions (ephemeral virtual machines).
 - Comprehensive documentation.
 - Highly maintainable, auditable, and extendible open source development method.
 
