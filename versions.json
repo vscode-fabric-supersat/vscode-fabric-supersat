@@ -1,5 +1,7 @@
 {
   "latest": null,
   "versions": [],
-  "betas": {}
+  "betas": {
+    "v0.1-beta.1": "v0.1.0-beta.1"
+  }
 }
