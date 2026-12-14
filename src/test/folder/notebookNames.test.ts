@@ -100,7 +100,7 @@ suite('Notebook names, in an open project folder', () => {
   });
 
   // The notebook's folder is new: on Linux and macOS, VS Code's watcher can miss a folder made while
-  // it runs, and the extension's backstop for it must see the first write (issues #17, #15; Desktop and
+  // it runs, and the extension's backstop for it must see the first write (issues #17, #20; Desktop and
   // Web Rules > File Watching on Linux and macOS).
   test('a <Name>.yaml changed on disk that disagrees with the header is warned about', async () => {
     await write(notebook('Clean', '.py'), FABRIC_CICD_EXAMPLE_PY);

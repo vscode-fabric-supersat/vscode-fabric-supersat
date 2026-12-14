@@ -9,7 +9,7 @@ import { BACKSTOP_PLATFORMS, watchFolderTree } from './folderTreeWatcher';
 export const { activate, deactivate } = createExtension({
   name: 'desktop',
   appendFile: (file, bytes) => appendFile(file.fsPath, bytes),
-  // Linux and macOS: VS Code's watcher there misses new folders (issues #17, #15).
+  // Linux and macOS: VS Code's watcher there misses new folders (issues #17, #20).
   watchFolderTree: BACKSTOP_PLATFORMS.includes(process.platform) ? watchFolderTree : undefined,
   platformTokenProviders: () => [
     new AzureCliTokenProvider({

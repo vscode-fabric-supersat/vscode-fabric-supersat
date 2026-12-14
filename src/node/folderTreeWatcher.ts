@@ -1,12 +1,13 @@
 /**
- * A backstop for VS Code's file watcher on Linux and macOS (issues #17, #15): watches a folder
- * tree with Node's non-recursive `fs.watch`, one watch per folder (inotify on Linux, kqueue on macOS).
+ * A backstop for VS Code's file watcher on Linux and macOS (issues #17, #20): watches a folder
+ * tree with Node's `fs.watch`: on Linux one watch per folder (inotify), on macOS one recursive
+ * watch on the top folder (FSEvents).
  *
  * **Why:** VS Code's recursive watcher (`@parcel/watcher`, inotify backend) doesn't scan or
  * watch a folder created while it runs, so the files written into a new folder, and sometimes
  * every later change in it, are never reported for the rest of the session
  * (parcel-bundler/watcher#97, microsoft/vscode#227252, microsoft/vscode#350854). On macOS
- * (FSEvents backend) a new folder's files were missed once in CI too (#15). Every
+ * (FSEvents backend) a new folder's files were missed once in CI too (#20). Every
  * `createFileSystemWatcher` inside the workspace goes through that watcher, so no VS Code API
  * avoids it. This watcher is used alongside VS Code's, not instead of it: callers get some
  * events twice, and already skip files whose text hasn't changed.
@@ -16,6 +17,15 @@
  *   `fs.watch`. When a folder appears, it is watched first and then read, so a file written
  *   into it before its watch started is still reported (as created), and so are folders
  *   created several levels deep at once.
+ * - **macOS** (`recursive`): libuv puts all of a process's `fs.watch`es in one FSEvents stream,
+ *   and restarts it whenever one is added or closed, losing the events in between, for every
+ *   watch in the process (#20: with a watch added per new folder, most were lost). So there the
+ *   top folder alone is watched, recursively, and an event's path (`Clean/Clean.py`) goes to the
+ *   folder it's in; a folder not known yet is read like a new one. After any watch of these
+ *   trees starts or stops, every tree is read again shortly after (`RESYNC_MS`), for what the
+ *   restart lost: files created or deleted then are reported, but not a change to a file (VS
+ *   Code's own watcher, in another process, still reports that). macOS also reports the
+ *   watched folder's own name as an event in it: looked up, it isn't there, so it's ignored.
  * - Files and folders already there when watching starts aren't reported; everything after
  *   that is: created, changed, deleted (a deleted folder reports each file it held).
  * - If the top folder doesn't exist (yet), or is deleted, its nearest existing parent is
@@ -39,6 +49,9 @@ import * as path from 'path';
  */
 export const BACKSTOP_PLATFORMS: readonly NodeJS.Platform[] = ['linux', 'darwin'];
 
+/** How long after a watch starts or stops (macOS) the trees are read again: see the top of this file. */
+export const RESYNC_MS = 1000;
+
 /** What happened to a file. */
 export type TreeEventKind = 'create' | 'change' | 'delete';
 
@@ -48,10 +61,11 @@ export interface RawWatcher {
 }
 
 /**
- * Starts watching one folder, not its subfolders: `onEvent` gets the name of what changed in
- * it (`undefined` if not known), `onError` a failure after it started. Throws if it can't start.
+ * Starts watching one folder, not its subfolders unless `recursive`: `onEvent` gets the name of
+ * what changed in it (a relative path if `recursive`; `undefined` if not known), `onError` a
+ * failure after it started. Throws if it can't start.
  */
-export type WatchFolder = (folder: string, onEvent: (name: string | undefined) => void, onError: (err: unknown) => void) => RawWatcher;
+export type WatchFolder = (folder: string, onEvent: (name: string | undefined) => void, onError: (err: unknown) => void, recursive: boolean) => RawWatcher;
 
 export interface FolderTreeOptions {
   /** The tree's top folder (absolute). It needn't exist yet. */
@@ -64,6 +78,8 @@ export interface FolderTreeOptions {
   onEvent: (kind: TreeEventKind, file: string) => void;
   /** Called once if watching fails; the tree is then no longer watched. */
   onError: (err: unknown) => void;
+  /** One recursive watch on the top folder, not one per folder; defaults to true on macOS (see the top of this file). */
+  recursive?: boolean;
   /** Watches one folder; defaults to Node's `fs.watch` (for tests). */
   watch?: WatchFolder;
 }
@@ -75,8 +91,8 @@ export interface FolderTreeWatcher {
 }
 
 /** The default `WatchFolder`: Node's `fs.watch`, which doesn't keep the process running. */
-export const nodeWatchFolder: WatchFolder = (folder, onEvent, onError) => {
-  const watcher = fsWatch(folder, { persistent: false }, (_event, name) => onEvent(name ? String(name) : undefined));
+export const nodeWatchFolder: WatchFolder = (folder, onEvent, onError, recursive) => {
+  const watcher = fsWatch(folder, { persistent: false, recursive }, (_event, name) => onEvent(name ? String(name) : undefined));
   watcher.on('error', onError);
   return watcher;
 };
@@ -96,6 +112,9 @@ interface Folder {
   closed: boolean;
 }
 
+/** The trees watching with `recursive`: each is read again after any of them starts or stops a watch. */
+const recursiveTrees = new Set<Tree>();
+
 /** Watches the folder tree at `options.root` (see the top of this file). */
 export function watchFolderTree(options: FolderTreeOptions): FolderTreeWatcher {
   return new Tree(options);
@@ -104,6 +123,8 @@ export function watchFolderTree(options: FolderTreeOptions): FolderTreeWatcher {
 class Tree implements FolderTreeWatcher {
   private readonly root: string;
   private readonly watchFolder: WatchFolder;
+  private readonly recursive: boolean;
+  private resyncTimer: ReturnType<typeof setTimeout> | undefined;
   private top: Folder | undefined;
   /** The top folder's nearest existing parent, watched while the top folder doesn't exist. */
   private waiting: RawWatcher | undefined;
@@ -113,16 +134,59 @@ class Tree implements FolderTreeWatcher {
   constructor(private readonly options: FolderTreeOptions) {
     this.root = path.resolve(options.root);
     this.watchFolder = options.watch ?? nodeWatchFolder;
+    this.recursive = options.recursive ?? process.platform === 'darwin';
+    if (this.recursive) {
+      recursiveTrees.add(this);
+    }
     this.enqueue(() => this.attach(false));
   }
 
   dispose(): void {
     this.stopped = true;
-    this.waiting?.close();
+    recursiveTrees.delete(this);
+    clearTimeout(this.resyncTimer);
+    this.closeWatch(this.waiting);
     this.waiting = undefined;
     if (this.top) {
       this.close(this.top, false);
       this.top = undefined;
+    }
+  }
+
+  /** Closes a watch; with `recursive`, every tree is read again shortly after. */
+  private closeWatch(watcher: RawWatcher | undefined): void {
+    if (watcher) {
+      watcher.close();
+      this.watchesChanged();
+    }
+  }
+
+  /** With `recursive`: a watch started or stopped, so the shared stream restarted (see the top of this file). */
+  private watchesChanged(): void {
+    if (this.recursive) {
+      recursiveTrees.forEach((tree) => tree.scheduleResync());
+    }
+  }
+
+  private scheduleResync(): void {
+    clearTimeout(this.resyncTimer);
+    this.resyncTimer = setTimeout(() => {
+      this.resyncTimer = undefined;
+      this.enqueue(async () => {
+        if (this.top && !this.top.closed) {
+          await this.syncTree(this.top);
+        }
+      });
+    }, RESYNC_MS);
+  }
+
+  /** Reads a folder and its subfolders again, reporting what was created or deleted. */
+  private async syncTree(folder: Folder): Promise<void> {
+    await this.sync(folder, true);
+    for (const child of [...folder.dirs.values()]) {
+      if (!child.closed) {
+        await this.syncTree(child);
+      }
     }
   }
 
@@ -167,7 +231,7 @@ class Tree implements FolderTreeWatcher {
       }
       const info = await folderInfo(this.root);
       if (info) {
-        this.waiting?.close();
+        this.closeWatch(this.waiting);
         this.waiting = undefined;
         this.top = await this.open(this.root, '', 0, info.ino, report);
         if (this.top) {
@@ -179,8 +243,8 @@ class Tree implements FolderTreeWatcher {
       while (!(await folderInfo(parent)) && path.dirname(parent) !== parent) {
         parent = path.dirname(parent);
       }
-      this.waiting?.close();
-      this.waiting = this.start(parent, () => this.enqueue(() => this.attach(true)));
+      this.closeWatch(this.waiting);
+      this.waiting = this.start(parent, () => this.enqueue(() => this.attach(true)), false);
       // Made meanwhile, before the parent's watch started?
       const next = path.join(parent, path.relative(parent, this.root).split(path.sep)[0]);
       if (!this.waiting || (await folderInfo(next))) {
@@ -191,13 +255,20 @@ class Tree implements FolderTreeWatcher {
   }
 
   /** Starts a folder's watch; `undefined` if it's gone. Any other failure throws. */
-  private start(dir: string, onEvent: (name: string | undefined) => void): RawWatcher | undefined {
+  private start(dir: string, onEvent: (name: string | undefined) => void, recursive: boolean): RawWatcher | undefined {
     try {
-      return this.watchFolder(dir, onEvent, (err) => {
-        if (!isGone(err)) {
-          this.fail(err);
-        }
-      });
+      const watcher = this.watchFolder(
+        dir,
+        onEvent,
+        (err) => {
+          if (!isGone(err)) {
+            this.fail(err);
+          }
+        },
+        recursive,
+      );
+      this.watchesChanged();
+      return watcher;
     } catch (err) {
       if (isGone(err)) {
         return undefined;
@@ -206,12 +277,17 @@ class Tree implements FolderTreeWatcher {
     }
   }
 
-  /** Watches a folder, then reads it (reporting what's in it if `report`); `undefined` if it's gone. */
+  /**
+   * Watches a folder, then reads it (reporting what's in it if `report`); `undefined` if it's
+   * gone. With `recursive`, only the top folder is watched: its watch covers the rest.
+   */
   private async open(dir: string, rel: string, level: number, ino: number, report: boolean): Promise<Folder | undefined> {
     const folder: Folder = { dir, rel, level, ino, files: new Set(), dirs: new Map(), closed: false };
-    folder.watcher = this.start(dir, (name) => this.enqueue(() => this.onFolderEvent(folder, name)));
-    if (!folder.watcher) {
-      return undefined;
+    if (!this.recursive || level === 0) {
+      folder.watcher = this.start(dir, (name) => this.enqueue(() => this.onFolderEvent(folder, name)), this.recursive);
+      if (!folder.watcher) {
+        return undefined;
+      }
     }
     await this.sync(folder, report);
     return folder;
@@ -249,10 +325,29 @@ class Tree implements FolderTreeWatcher {
       return;
     }
     if (name === undefined) {
-      await this.sync(folder, true);
+      await (this.recursive ? this.syncTree(folder) : this.sync(folder, true));
     } else {
-      await this.update(folder, name, true, true);
+      await this.updatePath(folder, name);
     }
+  }
+
+  /**
+   * Looks up a name an event gave, relative to the folder whose watch gave it: one name, or with
+   * `recursive` a path. It goes to the deepest known folder on that path: there, the name
+   * itself (changed), or the first folder below it not known yet (read like a new folder).
+   */
+  private async updatePath(folder: Folder, name: string): Promise<void> {
+    const parts = name.split(/[\\/]/).filter((part) => part !== '');
+    if (parts.length === 0) {
+      return;
+    }
+    let at = folder;
+    let i = 0;
+    for (let next = at.dirs.get(parts[i]); i < parts.length - 1 && next; next = at.dirs.get(parts[i])) {
+      at = next;
+      i++;
+    }
+    await this.update(at, parts[i], true, i === parts.length - 1);
   }
 
   /**
@@ -293,7 +388,7 @@ class Tree implements FolderTreeWatcher {
   /** Stops watching a folder and its subfolders, reporting their files deleted if `report`. */
   private close(folder: Folder, report: boolean): void {
     folder.closed = true;
-    folder.watcher?.close();
+    this.closeWatch(folder.watcher);
     for (const name of folder.files) {
       this.emit(report, 'delete', path.join(folder.dir, name));
     }

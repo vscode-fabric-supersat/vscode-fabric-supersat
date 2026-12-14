@@ -1,7 +1,7 @@
 /**
  * File watchers for the extension's folder trees (`src/Notebooks/`, the Fabric Data Engineering
  * work folder): VS Code's watcher, merged on desktop Linux and macOS with a backstop that sees new
- * folders VS Code's misses (issues #17, #15; the why and how are in `node/folderTreeWatcher.ts`).
+ * folders VS Code's misses (issues #17, #20; the why and how are in `node/folderTreeWatcher.ts`).
  *
  * - `watchFiles` is used like `vscode.workspace.createFileSystemWatcher` with a
  *   `RelativePattern`. Where the platform has a backstop (`setFolderTreeWatch`, from

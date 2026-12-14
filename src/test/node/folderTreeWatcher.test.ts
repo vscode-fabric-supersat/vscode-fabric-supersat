@@ -1,15 +1,19 @@
 // Desktop-only tests: the watcher backstop (src/node/folderTreeWatcher.ts) on a real temporary
 // folder, with Node's fs.watch. Run only on the platforms the extension uses it on
 // (BACKSTOP_PLATFORMS: Linux and macOS): on Windows fs.watch behaves differently (a watched folder
-// can't be deleted, and a deleted folder's files aren't reported).
+// can't be deleted, and a deleted folder's files aren't reported). Each test runs once per mode the
+// platform has: a watch per folder (Linux only: on macOS adding watches loses events, #20) and one
+// recursive watch (macOS's mode; Linux's fs.watch has it too).
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { BACKSTOP_PLATFORMS, type FolderTreeOptions, type FolderTreeWatcher, nodeWatchFolder, type TreeEventKind, watchFolderTree } from '../../node/folderTreeWatcher';
 
-if (BACKSTOP_PLATFORMS.includes(process.platform)) {
-  suite('folderTreeWatcher', () => {
+const MODES = !BACKSTOP_PLATFORMS.includes(process.platform) ? [] : process.platform === 'darwin' ? [true] : [false, true];
+
+for (const recursive of MODES) {
+  suite(`folderTreeWatcher, ${recursive ? 'one recursive watch' : 'a watch per folder'}`, () => {
     let tmp: string;
     let watcher: FolderTreeWatcher | undefined;
     let events: string[];
@@ -35,6 +39,7 @@ if (BACKSTOP_PLATFORMS.includes(process.platform)) {
         match: (rel) => /^[^/]+\/[^/]+\.(py|yaml)$/.test(rel),
         onEvent: (kind: TreeEventKind, file: string) => events.push(`${kind} ${path.relative(tmp, file).split(path.sep).join('/')}`),
         onError: (err) => errors.push(err),
+        recursive,
         ...options,
       });
       await watcher.settled();
@@ -150,12 +155,13 @@ if (BACKSTOP_PLATFORMS.includes(process.platform)) {
       const enospc = Object.assign(new Error('ENOSPC: System limit for number of file watchers reached'), { code: 'ENOSPC' });
       const watched: string[] = [];
       await start('Notebooks', {
-        watch: (folder, onEvent, onError) => {
-          if (folder.endsWith(`${path.sep}Load`)) {
+        // With one recursive watch, the top folder's is the only one.
+        watch: (folder, onEvent, onError, deep) => {
+          if (folder.endsWith(`${path.sep}${recursive ? 'Notebooks' : 'Load'}`)) {
             throw enospc;
           }
           watched.push(folder);
-          return nodeWatchFolder(folder, onEvent, onError);
+          return nodeWatchFolder(folder, onEvent, onError, deep);
         },
       });
       assert.deepStrictEqual(errors, [enospc]);
@@ -168,9 +174,9 @@ if (BACKSTOP_PLATFORMS.includes(process.platform)) {
     test('stops, and says why once, when a watch fails later', async () => {
       let fail: ((err: unknown) => void) | undefined;
       await start('Notebooks', {
-        watch: (folder, onEvent, onError) => {
+        watch: (folder, onEvent, onError, deep) => {
           fail = onError; // the newest folder's watch
-          return nodeWatchFolder(folder, onEvent, onError);
+          return nodeWatchFolder(folder, onEvent, onError, deep);
         },
       });
       fs.mkdirSync(path.join(tmp, 'Notebooks'));
