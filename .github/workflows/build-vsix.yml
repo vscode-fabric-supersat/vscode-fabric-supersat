@@ -1,8 +1,8 @@
 name: Build VSIX
 # The run's title in the Actions list (by default it's the commit's title, which reads like a
-# workflow's name): the branch or pull request, and whether the Windows tests run.
+# workflow's name): the branch or pull request, and whether the Windows and macOS tests run.
 run-name: >-
-  Build VSIX ${{ github.event_name == 'pull_request' && format('for pull request #{0}', github.event.pull_request.number) || format('on {0}', github.ref_name) }}${{ (github.ref == 'refs/heads/main' || inputs.windows) && ', with Windows' || '' }}
+  Build VSIX ${{ github.event_name == 'pull_request' && format('for pull request #{0}', github.event.pull_request.number) || format('on {0}', github.ref_name) }}${{ (github.ref == 'refs/heads/main' || inputs.windows) && ', with Windows' || '' }}${{ (github.ref == 'refs/heads/main' || inputs.macos) && ', with macOS' || '' }}
 
 on:
   push:
@@ -12,6 +12,10 @@ on:
     inputs:
       windows:
         description: 'Also run the desktop tests on Windows'
+        type: boolean
+        default: false
+      macos:
+        description: 'Also run the desktop tests on macOS'
         type: boolean
         default: false
 
@@ -25,7 +29,8 @@ concurrency:
 
 jobs:
   # The offline desktop and web tests (.github/workflows/test.yml). Blocking: the build needs every
-  # test job (and test-windows, when it runs), so a failing test makes no .vsix, and with it no beta.
+  # test job (and test-windows and test-macos, when they run), so a failing test makes no .vsix, and
+  # with it no beta.
   # - The current VS Code release, desktop and web.
   # - The oldest release package.json's engines.vscode allows, desktop only (keep it in step):
   #   passing there while the current release fails means VS Code changed.
@@ -62,12 +67,27 @@ jobs:
       vscode-version: ${{ matrix.vscode-version }}
       web: false
 
+  # The same on macOS (its case-insensitive file system, the Azure CLI on its PATH), on the same terms.
+  test-macos:
+    name: Test (macOS)
+    if: github.ref == 'refs/heads/main' || inputs.macos
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode-version: [stable, 1.100.0]
+    uses: ./.github/workflows/test.yml
+    with:
+      os: macos-latest
+      vscode-version: ${{ matrix.vscode-version }}
+      web: false
+
   build:
-    needs: [test, test-windows]
-    # A skipped job (test-windows, off main) would otherwise skip this one too.
+    needs: [test, test-windows, test-macos]
+    # A skipped job (test-windows or test-macos, off main) would otherwise skip this one too.
     if: >-
       !cancelled() && needs.test.result == 'success' &&
-      (needs.test-windows.result == 'success' || needs.test-windows.result == 'skipped')
+      (needs.test-windows.result == 'success' || needs.test-windows.result == 'skipped') &&
+      (needs.test-macos.result == 'success' || needs.test-macos.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
