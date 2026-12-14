@@ -2,7 +2,7 @@
 
 ## [0.1.3]
 
-- Build: **Windows desktop tests** in CI, on `main` (or manually run from Build VSIX) #14.
+- Build: **Windows desktop tests** in CI, in the current VS Code and 1.100.0, on `main` (or manually run from Build VSIX) #14.
 - Fix: **Linux watcher backstop tests** ran on Windows, where the backstop isn't used #14.
 - Fix: **Folder tests on Windows** didn't start: VS Code took the log level argument as a path to open #14.
 - Fix: **Windows** saves and file changes in the project could be ignored when VS Code gave the drive letter in another case #14.

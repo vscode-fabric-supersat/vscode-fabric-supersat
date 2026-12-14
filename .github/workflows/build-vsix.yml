@@ -45,17 +45,21 @@ jobs:
       vscode-version: ${{ matrix.vscode-version }}
       web: ${{ matrix.web }}
 
-  # The desktop tests on Windows (paths, line endings, the Azure CLI's az.cmd), current VS Code only:
-  # the web tests run in Chromium, which the Ubuntu job covers. Only for main, whose builds become
-  # betas, or a manual run with its box ticked (to try it on a branch); `inputs` is empty for pushes
-  # and pull requests.
+  # The desktop tests on Windows (paths, drive letters, the Azure CLI's az.cmd), in the same two VS
+  # Code versions as on Ubuntu: the web tests run in Chromium, which the Ubuntu job covers. Only for
+  # main, whose builds become betas, or a manual run with its box ticked (to try it on a branch);
+  # `inputs` is empty for pushes and pull requests.
   test-windows:
     name: Test (Windows)
     if: github.ref == 'refs/heads/main' || inputs.windows
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode-version: [stable, 1.100.0]
     uses: ./.github/workflows/test.yml
     with:
       os: windows-latest
-      vscode-version: stable
+      vscode-version: ${{ matrix.vscode-version }}
       web: false
 
   build:
