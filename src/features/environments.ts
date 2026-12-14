@@ -44,6 +44,7 @@ import { withProgress } from '../util/progress';
 import { type ResolvedWorkspace, workspaceLabel } from '../workspace/service';
 import type { Feature } from './feature';
 import { confirmDeleteAll, describeDescriptionChange, nameList, withBulkProgress } from './notebooks';
+import { pathBelow } from '../util/uris';
 
 /**
  * After an environment's `<Name>.yaml` (`src/Environments/<Name>/<Name>.yaml` in `root`) is
@@ -60,8 +61,7 @@ export function watchEnvironmentFileSaves(root: () => vscode.Uri | undefined, op
     if (!folder || uri.scheme !== folder.scheme || uri.authority !== folder.authority) {
       return undefined;
     }
-    const prefix = `${vscode.Uri.joinPath(folder, SOURCE_DIR, ENVIRONMENTS_DIR).path}/`;
-    const [name, file, ...rest] = uri.path.startsWith(prefix) ? uri.path.slice(prefix.length).split('/') : [];
+    const [name, file, ...rest] = pathBelow(vscode.Uri.joinPath(folder, SOURCE_DIR, ENVIRONMENTS_DIR), uri)?.split('/') ?? [];
     return name && !rest.length && file === `${name}.yaml` ? { folder, file } : undefined;
   };
   const check = (uri: vscode.Uri) => {

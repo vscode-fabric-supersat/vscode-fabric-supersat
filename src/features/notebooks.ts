@@ -66,6 +66,7 @@ import { registerCommand } from '../util/commands';
 import { openInPlaceOf, tabUri } from '../util/editors';
 import { registerIpynbRunner, runInIpynb } from './ipynbRunner';
 import { noteOutcome } from '../util/diagnostics';
+import { pathBelow } from '../util/uris';
 
 /**
  * Notebooks as local files, identified by name:
@@ -785,8 +786,7 @@ function notebookNameFor(root: vscode.Uri, uri: vscode.Uri): string | undefined 
   if (match) {
     return match.name;
   }
-  const prefix = vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR).path + '/';
-  const rest = uri.scheme === root.scheme && uri.authority === root.authority && uri.path.startsWith(prefix) ? uri.path.slice(prefix.length) : '';
+  const rest = pathBelow(vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR), uri);
   return rest && !rest.includes('/') ? rest : undefined;
 }
 

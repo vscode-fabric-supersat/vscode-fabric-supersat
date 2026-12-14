@@ -31,6 +31,7 @@ export async function run(): Promise<void> {
   await import('../suite/notebookSettings.test.js');
   await import('../suite/requestLimiter.test.js');
   await import('../suite/keyedLock.test.js');
+  await import('../suite/uris.test.js');
   await import('../suite/notebookQueue.test.js');
   await import('../suite/liveRunners.test.js');
   await import('../suite/fdeLayout.test.js');

@@ -10,6 +10,7 @@ import { assertSafeWritePath, exists } from '../util/localState';
 import { folderNameProblem } from '../util/folderNames';
 import { ActionNeededError } from '../util/errorFix';
 import { contentFiles, type EnvironmentFile, PART_FOLDERS } from './definition';
+import { pathBelow } from '../util/uris';
 
 export const ENVIRONMENTS_DIR = 'Environments';
 
@@ -141,10 +142,6 @@ export async function localEnvironments(root: vscode.Uri): Promise<LocalEnvironm
 
 /** If `uri` is in an environment's folder (`src/Environments/<Name>/…`) in `root`, that environment's files. */
 export function environmentFilesFor(root: vscode.Uri, uri: vscode.Uri): EnvironmentFiles | undefined {
-  const prefix = `${root.path.replace(/\/$/, '')}/${SOURCE_DIR}/${ENVIRONMENTS_DIR}/`;
-  if (uri.scheme !== root.scheme || uri.authority !== root.authority || !uri.path.startsWith(prefix)) {
-    return undefined;
-  }
-  const name = uri.path.slice(prefix.length).split('/')[0];
+  const name = pathBelow(vscode.Uri.joinPath(root, SOURCE_DIR, ENVIRONMENTS_DIR), uri)?.split('/')[0];
   return name ? environmentFiles(root, name) : undefined;
 }

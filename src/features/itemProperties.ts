@@ -76,6 +76,7 @@ import type { Feature } from './feature';
 import { nameList } from './notebooks';
 import { openDocument, saveNotebook } from './notebookSync';
 import { ask, notify } from '../util/notify';
+import { pathBelow } from '../util/uris';
 
 const TITLES = {
   addDescription: 'Add Item Description',
@@ -544,11 +545,7 @@ function notebookNameFor(root: vscode.Uri, uri: vscode.Uri): string | undefined 
   if (match) {
     return match.files.name;
   }
-  const prefix = `${vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR).path}/`;
-  if (uri.scheme !== root.scheme || uri.authority !== root.authority || !uri.path.startsWith(prefix)) {
-    return undefined;
-  }
-  return uri.path.slice(prefix.length).split('/')[0] || undefined;
+  return pathBelow(vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR), uri)?.split('/')[0] || undefined;
 }
 
 /**

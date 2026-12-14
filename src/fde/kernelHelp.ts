@@ -22,6 +22,7 @@ import type * as vscode from 'vscode';
 import { notebookFilesFor } from '../notebooks/files';
 import type { FdeCopies } from './copies';
 import { FDE_WORK_FOLDER_SETTING } from './layout';
+import { pathBelow } from '../util/uris';
 
 /** What can be done about it, as buttons. */
 export type FdeKernelFix = 'openCopy' | 'useFde' | 'upload';
@@ -60,7 +61,7 @@ export function fdeKernelHelp(
   }
   const { name } = match.files;
   const on = copies.enabled(root);
-  const relative = (u: vscode.Uri) => (u.path.startsWith(`${root.path}/`) ? u.path.slice(root.path.length + 1) : u.path);
+  const relative = (u: vscode.Uri) => pathBelow(root, u) || u.path;
 
   if (copies.nameFor(root, uri) !== undefined) {
     return on

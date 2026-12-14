@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ActionNeededError, type QuietError, type WarningError } from './errorFix';
 import { ask } from './notify';
+import { pathBelow } from './uris';
 
 /** Hidden folder, in the project root, for this extension's local (per-person) files. */
 export const LOCAL_DIR_NAME = '.fabric-supersat';
@@ -75,12 +76,12 @@ export class UnsafePathError extends Error implements WarningError {
  * anywhere on disk. Parts that don't exist yet are fine: they are created as real folders.
  */
 export async function assertSafeWritePath(root: vscode.Uri, target: vscode.Uri): Promise<void> {
-  const prefix = root.path.endsWith('/') ? root.path : `${root.path}/`;
-  if (target.scheme !== root.scheme || target.authority !== root.authority || !target.path.startsWith(prefix)) {
+  const below = pathBelow(root, target);
+  if (!below) {
     throw new UnsafePathError(target, `it is outside ${root.toString(true)}.`);
   }
   let uri = root;
-  for (const part of target.path.slice(prefix.length).split('/').filter(Boolean)) {
+  for (const part of below.split('/').filter(Boolean)) {
     if (part === '.' || part === '..') {
       throw new UnsafePathError(target, 'the path is not normalized.');
     }

@@ -83,6 +83,8 @@ suite('Notebook names, in an open project folder', () => {
     edit.insert(document.uri, new vscode.Position(document.lineCount, 0), 'environment:\n  name: "Shared"\n  workspace: "Sales"\n');
     assert.ok(await vscode.workspace.applyEdit(edit));
     assert.ok(await document.save());
+    // TEMPORARY (#14): the paths VS Code gives, to see a drive letter's case on Windows.
+    console.log(`[#14] project folder ${root.path}; saved document ${document.uri.path}`);
     await until('the .py header to name the environment', async () => readEnvironment(await read(notebook('Load', '.py'))));
     assert.deepStrictEqual(readEnvironment(await read(notebook('Load', '.py'))), { id: ENVIRONMENT, workspaceId: DEV });
     await logged('Notebook "Load" from Load.yaml: set the environment to "Shared" (Sales).');

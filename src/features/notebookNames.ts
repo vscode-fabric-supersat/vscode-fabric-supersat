@@ -80,6 +80,7 @@ import type { Feature } from './feature';
 import { openDocument } from './notebookSync';
 import { notebookQueue } from './notebookQueue';
 import { applyCacheRenames } from './notebookRenames';
+import { pathBelow } from '../util/uris';
 
 const TITLE = 'Apply Notebook Names';
 const FIX_TITLE = 'Fix Notebook Names';
@@ -827,11 +828,11 @@ function notebookOfFile(root: vscode.Uri | undefined, uri: vscode.Uri, extension
   if (!root || uri.scheme !== root.scheme || uri.authority !== root.authority) {
     return undefined;
   }
-  const prefix = `${vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR).path}/`;
-  if (!uri.path.startsWith(prefix)) {
+  const below = pathBelow(vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR), uri);
+  if (!below) {
     return undefined;
   }
-  const [name, file, ...rest] = uri.path.slice(prefix.length).split('/');
+  const [name, file, ...rest] = below.split('/');
   return name && !rest.length && extensions.some((e) => file === `${name}${e}`) ? notebookFiles(root, name) : undefined;
 }
 

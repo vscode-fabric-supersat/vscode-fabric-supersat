@@ -62,6 +62,7 @@ import {
 import { ActionNeededError, type WarningError } from '../util/errorFix';
 import { formatFolderPath, parseFolderPath } from './folders';
 import { SOURCE_ONLY_EXTENSIONS, type SourceOnlyExtension } from './support';
+import { pathBelow } from '../util/uris';
 
 export const NOTEBOOKS_DIR = 'Notebooks';
 export const SOURCE_DIR = 'src';
@@ -191,11 +192,11 @@ export function notebookFilesFor(
   root: vscode.Uri,
   uri: vscode.Uri,
 ): { files: NotebookFiles; kind: NotebookFileKind } | undefined {
-  const prefix = root.path.endsWith('/') ? root.path : `${root.path}/`;
-  if (uri.scheme !== root.scheme || uri.authority !== root.authority || !uri.path.startsWith(prefix)) {
+  const below = pathBelow(root, uri);
+  if (!below) {
     return undefined;
   }
-  const [top, notebooks, name, file, ...rest] = uri.path.slice(prefix.length).split('/');
+  const [top, notebooks, name, file, ...rest] = below.split('/');
   if (!rest.length && notebooks === NOTEBOOKS_DIR && name) {
     // `Uri.path` is already decoded, so `name` is the notebook name as-is.
     if (top === SOURCE_DIR && file === `${name}.py`) {
@@ -214,11 +215,11 @@ export function notebookFilesFor(
  * `.scala` or `.r`, see `NotebookFiles.sources`), that notebook and the file's extension.
  */
 export function sourceOnlyFileFor(root: vscode.Uri, uri: vscode.Uri): { files: NotebookFiles; extension: SourceOnlyExtension } | undefined {
-  const prefix = vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR).path + '/';
-  if (uri.scheme !== root.scheme || uri.authority !== root.authority || !uri.path.startsWith(prefix)) {
+  const below = pathBelow(vscode.Uri.joinPath(root, SOURCE_DIR, NOTEBOOKS_DIR), uri);
+  if (!below) {
     return undefined;
   }
-  const [name, file, ...rest] = uri.path.slice(prefix.length).split('/');
+  const [name, file, ...rest] = below.split('/');
   const extension = SOURCE_ONLY_EXTENSIONS.find((e) => file === `${name}.${e}`);
   return name && !rest.length && extension ? { files: notebookFiles(root, name), extension } : undefined;
 }

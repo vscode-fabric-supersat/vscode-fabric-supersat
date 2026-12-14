@@ -8,6 +8,7 @@ Feature code runs in both a Node.js host and a browser **web worker**, so:
 - Use `fetch`, not `http`/`https`.
 - Don't spawn processes or use other Node-only modules in shared code. Put desktop-only code in `src/node/` and wire it in from `src/node/extension.ts` (as the Azure CLI sign-in is). Its tests go in `src/test/node/`.
 - Don't assume `file://` URIs. Workspaces may be virtual (`vscode-vfs://`, `vscode-test-web://`).
+- To tell whether a file is in a folder, and where, use `pathBelow` (`src/util/uris.ts`), not `uri.path.startsWith(folder.path)`: on Windows VS Code gives one drive letter in either case (`/D:/…`, `/d:/…`).
 
 ## File Watching on Linux
 
