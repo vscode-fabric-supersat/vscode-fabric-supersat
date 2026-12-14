@@ -102,7 +102,10 @@ for (const recursive of MODES) {
       write('Notebooks/Clean/Clean.py');
       await seen('create Notebooks/Clean/Clean.py');
       await quiet();
-      assert.deepStrictEqual(events, ['create Notebooks/Clean/Clean.py']);
+      // Clean.py alone, created once. It may also be reported changed: on macOS the write's event
+      // can arrive after the folder was read (callers skip a file whose text hasn't changed).
+      assert.deepStrictEqual(events.filter((e) => !e.startsWith('change ')), ['create Notebooks/Clean/Clean.py']);
+      assert.ok(events.every((e) => e.endsWith(' Notebooks/Clean/Clean.py')), events.join(', '));
     });
 
     test('reports files in folders made several levels deep at once', async () => {
