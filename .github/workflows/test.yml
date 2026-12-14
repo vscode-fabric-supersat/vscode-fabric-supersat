@@ -147,10 +147,23 @@ jobs:
       # The extension's own log from the desktop folder tests' project folder, which the test output
       # doesn't include: what it saw and did, for a failing folder test. (The web folder tests'
       # writes stay in the browser.)
-      - name: Show the extension's logs
+      # And VS Code's own main log of each desktop run (.vscode-test.mjs: user-data for the shared
+      # tests, user-data-folder for the folder tests), for a VS Code that fails to start or exits
+      # without output; none at all means it stopped before it got that far.
+      - name: Show VS Code's and the extension's logs
         if: failure()
         shell: bash
         run: |
+          for dir in .vscode-test/user-data .vscode-test/user-data-folder; do
+            log=$(ls -d "$dir"/logs/*/ 2>/dev/null | sort | tail -n 1)main.log
+            if [ -f "$log" ]; then
+              echo "::group::$log"
+              cat "$log"
+              echo "::endgroup::"
+            else
+              echo "No VS Code main log in $dir."
+            fi
+          done
           for log in .vscode-test/folder-project/.fabric-supersat/diagnostics/*.log; do
             [ -f "$log" ] || continue
             echo "::group::$log"
