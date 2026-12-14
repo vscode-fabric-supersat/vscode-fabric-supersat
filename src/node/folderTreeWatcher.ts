@@ -125,9 +125,13 @@ class Tree implements FolderTreeWatcher {
   private readonly watchFolder: WatchFolder;
   private readonly recursive: boolean;
   private resyncTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When a watch last started or stopped (with `recursive`), for `resync`. */
+  private lastWatchChange = 0;
   private top: Folder | undefined;
   /** The top folder's nearest existing parent, watched while the top folder doesn't exist. */
   private waiting: RawWatcher | undefined;
+  /** `waiting`'s folder, path and inode: kept while it's the same folder. */
+  private waitingDir: string | undefined;
   private queue: Promise<void> = Promise.resolve();
   private stopped = false;
 
@@ -147,6 +151,7 @@ class Tree implements FolderTreeWatcher {
     clearTimeout(this.resyncTimer);
     this.closeWatch(this.waiting);
     this.waiting = undefined;
+    this.waitingDir = undefined;
     if (this.top) {
       this.close(this.top, false);
       this.top = undefined;
@@ -168,16 +173,28 @@ class Tree implements FolderTreeWatcher {
     }
   }
 
+  /**
+   * Reads the tree again within `RESYNC_MS` of the last watch change: at once if one is due,
+   * and again if watches changed since it was scheduled, so a stream of changes can't put it off.
+   */
   private scheduleResync(): void {
-    clearTimeout(this.resyncTimer);
-    this.resyncTimer = setTimeout(() => {
-      this.resyncTimer = undefined;
-      this.enqueue(async () => {
-        if (this.top && !this.top.closed) {
-          await this.syncTree(this.top);
-        }
-      });
-    }, RESYNC_MS);
+    this.lastWatchChange = Date.now();
+    this.resyncTimer ??= setTimeout(() => this.resync(), RESYNC_MS);
+  }
+
+  private resync(): void {
+    this.resyncTimer = undefined;
+    this.enqueue(async () => {
+      if (!this.top) {
+        await this.attach(true); // the top folder may have been made while the stream restarted
+      } else if (!this.top.closed) {
+        await this.syncTree(this.top);
+      }
+    });
+    const since = Date.now() - this.lastWatchChange;
+    if (since < RESYNC_MS) {
+      this.resyncTimer = setTimeout(() => this.resync(), RESYNC_MS - since);
+    }
   }
 
   /** Reads a folder and its subfolders again, reporting what was created or deleted. */
@@ -233,6 +250,7 @@ class Tree implements FolderTreeWatcher {
       if (info) {
         this.closeWatch(this.waiting);
         this.waiting = undefined;
+        this.waitingDir = undefined;
         this.top = await this.open(this.root, '', 0, info.ino, report);
         if (this.top) {
           return;
@@ -240,11 +258,18 @@ class Tree implements FolderTreeWatcher {
         continue; // gone again meanwhile
       }
       let parent = path.dirname(this.root);
-      while (!(await folderInfo(parent)) && path.dirname(parent) !== parent) {
+      let parentInfo = await folderInfo(parent);
+      while (!parentInfo && path.dirname(parent) !== parent) {
         parent = path.dirname(parent);
+        parentInfo = await folderInfo(parent);
       }
-      this.closeWatch(this.waiting);
-      this.waiting = this.start(parent, () => this.enqueue(() => this.attach(true)), false);
+      const parentId = `${parent}\0${parentInfo?.ino}`;
+      // Kept while it's the same folder: on macOS every watch started or stopped loses events.
+      if (!this.waiting || this.waitingDir !== parentId) {
+        this.closeWatch(this.waiting);
+        this.waiting = this.start(parent, () => this.enqueue(() => this.attach(true)), false);
+        this.waitingDir = this.waiting ? parentId : undefined;
+      }
       // Made meanwhile, before the parent's watch started?
       const next = path.join(parent, path.relative(parent, this.root).split(path.sep)[0]);
       if (!this.waiting || (await folderInfo(next))) {

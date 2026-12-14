@@ -191,6 +191,25 @@ for (const recursive of MODES) {
       assert.ok(!events.includes('create Notebooks/Load/Load.py'), events.join(', '));
     });
 
+    // macOS: a watch started or stopped restarts the stream every watch shares, losing its events
+    // (#20); every tree is read again shortly after. Here no event arrives at all.
+    if (recursive) {
+      test('finds what a watch change lost by reading again, even a top folder made meanwhile', async () => {
+        const silent = { close: () => undefined };
+        await start('Notebooks', { watch: () => silent });
+        write('Notebooks/Clean/Clean.py');
+        const other = watchFolderTree({ root: path.join(tmp, 'Other'), depth: 0, match: () => true, onEvent: () => undefined, onError: () => undefined, recursive, watch: () => silent });
+        try {
+          await seen('create Notebooks/Clean/Clean.py');
+          write('Notebooks/Load/Load.py');
+          other.dispose(); // a watch stopped
+          await seen('create Notebooks/Load/Load.py');
+        } finally {
+          other.dispose();
+        }
+      });
+    }
+
     test('reports nothing once disposed', async () => {
       await start('Notebooks');
       watcher?.dispose();
