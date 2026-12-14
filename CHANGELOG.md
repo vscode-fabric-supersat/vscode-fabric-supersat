@@ -4,6 +4,7 @@
 
 - Build: **Windows desktop tests** in CI, on `main` (or by hand from Build VSIX) #14.
 - Fix: **Linux watcher backstop tests** ran on Windows, where the backstop isn't used #14.
+- Fix: **Folder tests on Windows** didn't start while the previous test run's VS Code was still closing #14.
 - Build: **Workflow run titles** say what each run is (e.g. "Release v0.1.3", "Build VSIX on dev"), not the commit's title.
 
 ## [0.1.2]

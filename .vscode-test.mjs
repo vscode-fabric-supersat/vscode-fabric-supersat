@@ -1,5 +1,6 @@
 import { defineConfig } from '@vscode/test-cli';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 // The project folder the folder/ tests open, emptied for each run.
 const folder = '.vscode-test/folder-project';
@@ -19,7 +20,13 @@ export default defineConfig([
     label: 'folder',
     files: 'out/test/folder/**/*.test.js',
     workspaceFolder: folder,
-    launchArgs: ['--log', 'vscode-fabric-supersat.vscode-fabric-supersat:debug'],
+    // Its own user data folder, not the shared run's (.vscode-test/user-data): on Windows that run's
+    // VS Code can still be closing when this one starts, and VS Code won't run extension tests
+    // alongside another instance on the same user data folder (it exits at once, with no output).
+    launchArgs: [
+      '--log', 'vscode-fabric-supersat.vscode-fabric-supersat:debug',
+      `--user-data-dir=${path.resolve('.vscode-test/user-data-folder')}`,
+    ],
     mocha,
   },
 ]);
