@@ -1,4 +1,8 @@
 name: Build VSIX
+# The run's title in the Actions list (by default it's the commit's title, which reads like a
+# workflow's name): the branch or pull request, and whether the Windows tests run.
+run-name: >-
+  Build VSIX ${{ github.event_name == 'pull_request' && format('for pull request #{0}', github.event.pull_request.number) || format('on {0}', github.ref_name) }}${{ (github.ref == 'refs/heads/main' || inputs.windows) && ', with Windows' || '' }}
 
 on:
   push:

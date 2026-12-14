@@ -1,4 +1,8 @@
 name: Build Docs
+# The run's title in the Actions list (by default it's the commit's title, which reads like a
+# workflow's name): what's checked or deployed. A release's docs run inside its Release run.
+run-name: >-
+  Build Docs ${{ github.event_name == 'pull_request' && format('for pull request #{0}', github.event.pull_request.number) || inputs.version || github.ref_name }}
 
 # The documentation site, https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/. This
 # workflow builds one version with scripts/docs-site.mjs and pushes it to the gh-pages branch;
