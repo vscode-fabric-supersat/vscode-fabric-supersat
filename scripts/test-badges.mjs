@@ -86,10 +86,19 @@ export function releaseBadges(tag, runUrl, rows) {
 
   const versions = [...new Set(desktop.map(r => r.vscode))]
     .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  const oses = [...new Set(rows.map(r => r.os.split('-')[0]))].map(os => OS_NAMES[os] ?? os);
-  const notes = `**Tests:** ${max(desktop, 'passing')} passing in desktop VS Code ${versions.join(' and ')}` +
-    (web.length ? `, ${max(web, 'passing')} of them in VS Code for the Web too` : '') +
-    `, on ${oses.join(' and ')}` +
+  // Each operating system's own count (some tests run on one only), the most first.
+  const osName = row => OS_NAMES[row.os.split('-')[0]] ?? row.os;
+  const byOs = (list) => {
+    const counts = new Map();
+    for (const row of list) {
+      counts.set(osName(row), Math.max(counts.get(osName(row)) ?? 0, row.passing ?? 0));
+    }
+    return [...counts].sort((a, b) => b[1] - a[1]);
+  };
+  const desktopCounts = byOs(desktop).map(([os, n], i) => `${n}${i === 0 ? ' passing' : ''} on ${os}`).join(', ');
+  const webOses = byOs(web).map(([os]) => os).join(' and ');
+  const notes = `**Tests:** desktop VS Code ${versions.join(' and ')}: ${desktopCounts}` +
+    (web.length ? `; ${max(web, 'passing')} in VS Code for the Web, on ${webOses}` : '') +
     (rows.some(r => r.suite === 'package') ? '; the packaged `.vsix` installed and smoke tested' : '') +
     ` ([CI run](${runUrl})).`;
   return { badges, notes };

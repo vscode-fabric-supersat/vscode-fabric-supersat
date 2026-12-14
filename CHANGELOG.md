@@ -4,6 +4,7 @@
 
 - Build: **Windows desktop tests** in CI, in the current VS Code and 1.100.0, on `main` (or manually run from Build VSIX) #14.
 - Build: **macOS desktop tests** in CI, in the current VS Code and 1.100.0, on `main` (or manually run from Build VSIX) #15.
+- Build: **Release notes' Tests line** gives each operating system's own desktop test count (some tests run on one only).
 - Build: **Workflow run titles** say what each run is (e.g. "Release v0.1.3", "Build VSIX on dev", "Tests on dev: ubuntu-latest, VS Code stable, web"), not the commit's title.
 - Fix: **macOS file watching** misses changes #20, similar to **Linux file watching** #17 in 0.1.1.
 - Fix: **Watcher backstop tests** ran on Windows, where the backstop isn't used #14.
