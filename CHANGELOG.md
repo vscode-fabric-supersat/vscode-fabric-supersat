@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.1.4]
+
 ## [0.1.3]
 
 - Build: **Windows desktop tests** in CI, in the current VS Code and 1.100.0, on `main` (or manually run from Build VSIX) #14.
