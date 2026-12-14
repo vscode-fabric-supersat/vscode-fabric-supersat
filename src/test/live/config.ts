@@ -14,6 +14,14 @@ export const PUBLISH_VARIABLE = 'FABRIC_LIVE_PUBLISH';
  * "My workspace" and a shared one of that name (see `sameNamePair` in safety.ts).
  */
 export const SAME_NAME_VARIABLE = 'FABRIC_LIVE_SAME_NAME';
+/**
+ * Set to test a released `.vsix` from GitHub Releases in place of the local build: a release's
+ * tag (`v0.1.0-beta.1`, `v0.1.0`), `beta` for the newest beta, or `latest` for the newest final
+ * release. See release.ts.
+ */
+export const RELEASE_VARIABLE = 'FABRIC_LIVE_RELEASE';
+/** What `RELEASE_VARIABLE` may be: a beta's or a final release's tag, `beta` or `latest`. */
+export const RELEASE_SPEC = /^(beta|latest|v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?)$/;
 
 export interface LiveConfig {
   /** The three workspaces' names. */
@@ -24,6 +32,8 @@ export interface LiveConfig {
   publish: boolean;
   /** Whether to run the tests of two workspaces with one name. */
   sameName: boolean;
+  /** The release to test (`RELEASE_VARIABLE`), or none for the local build. */
+  release?: string;
 }
 
 export class LiveConfigError extends Error {}
@@ -44,7 +54,11 @@ export function readLiveConfig(env: Record<string, string | undefined> = process
   if (new Set([dev, test, prod].map((n) => n.toLowerCase())).size !== 3) {
     throw new LiveConfigError(`${Object.values(LIVE_VARIABLES).map(([name]) => name).join(', ')} must name three different workspaces.`);
   }
-  return { dev, test, prod, publish: env[PUBLISH_VARIABLE] === '1', sameName: env[SAME_NAME_VARIABLE] === '1' };
+  const release = env[RELEASE_VARIABLE]?.trim();
+  if (release && !RELEASE_SPEC.test(release)) {
+    throw new LiveConfigError(`${RELEASE_VARIABLE} must be a release's tag (v0.1.0-beta.1, v0.1.0), beta or latest, not "${release}".`);
+  }
+  return { dev, test, prod, publish: env[PUBLISH_VARIABLE] === '1', sameName: env[SAME_NAME_VARIABLE] === '1', ...(release ? { release } : {}) };
 }
 
 /** The portal runner's own variables (`npm run test:live-portal`), all optional. */

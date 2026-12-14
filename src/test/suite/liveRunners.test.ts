@@ -6,6 +6,7 @@ import * as assert from 'assert';
 import { LiveConfigError, readLiveConfig, readPortalConfig } from '../live/config';
 import { FabricApiError, type Folder, type Item, LiveFabric, type LiveSignIn, type Workspace } from '../live/fabricRest';
 import { confirm, listedNames, type Prompt, Prompts } from '../live/prompts';
+import { extensionEntry, type GitHubRelease, pickRelease, ReleaseError, vsixAsset } from '../live/release';
 import { checkWorkspaces, deleteLeftovers, deleteMade, MARKER, PREFIX, SAME_NAME, SAME_NAME_RENAMED, SameNamePairError, sameNamePair, UnsafeWorkspaceError } from '../live/safety';
 
 const CAPACITY = 'cccccccc-0000-0000-0000-000000000001';
@@ -95,6 +96,71 @@ suite('Live runners: configuration', () => {
     assert.throws(() => readPortalConfig('/home/me', { FABRIC_LIVE_PORTAL_USER: 'a@b.c' }), /Set both FABRIC_LIVE_PORTAL_USER and FABRIC_LIVE_PORTAL_PASSWORD, or neither/);
     assert.deepStrictEqual(readPortalConfig('/home/me', {}), { stateFile: '/home/me/.cache/fabric-supersat/portal-state.json', headed: false, only: [] });
     assert.deepStrictEqual(readPortalConfig('/home/me', { FABRIC_LIVE_PORTAL_ONLY: 'A, B,', FABRIC_LIVE_PORTAL_HEADED: '1' }).only, ['A', 'B']);
+  });
+
+  test('FABRIC_LIVE_RELEASE: a beta’s or final release’s tag, beta or latest; unset, the local build', () => {
+    assert.strictEqual(readLiveConfig(ENV).release, undefined);
+    assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_RELEASE: ' ' }).release, undefined);
+    for (const release of ['v0.1.0-beta.1', 'v0.1.0', 'v10.20.30-beta.12', 'beta', 'latest']) {
+      assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_RELEASE: ` ${release} ` }).release, release);
+    }
+    for (const release of ['0.1.0', 'v0.1', 'v0.1.0-beta.01', 'v0.1.0-beta.0', 'v0.1.0-rc.1', 'Latest', 'v01.1.0']) {
+      assert.throws(() => readLiveConfig({ ...ENV, FABRIC_LIVE_RELEASE: release }), (err: Error) => err instanceof LiveConfigError && /FABRIC_LIVE_RELEASE must be/.test(err.message), release);
+    }
+  });
+});
+
+suite('Live runners: the release to test', () => {
+  const release = (tag: string, prerelease = tag.includes('-beta.'), draft = false, assets = [`vscode-fabric-supersat-${tag.slice(1)}.vsix`]): GitHubRelease => ({
+    tag_name: tag,
+    prerelease,
+    draft,
+    assets: assets.map((name) => ({ name, browser_download_url: `https://example.test/${name}` })),
+  });
+  // Not in version order, as GitHub may list them; a draft and someone's own tag too.
+  const releases = [
+    release('v0.1.2'),
+    release('v0.1.10-beta.1'),
+    release('v0.1.3-beta.2'),
+    release('v0.1.10-beta.2', true, true),
+    release('v0.1.9'),
+    release('v0.1.3-beta.10'),
+    release('v0.1.3'),
+    release('nightly', true),
+  ];
+
+  test('beta and latest: the newest beta and final release by version, not by order; drafts never', () => {
+    assert.strictEqual(pickRelease('beta', releases).tag_name, 'v0.1.10-beta.1');
+    assert.strictEqual(pickRelease('latest', releases).tag_name, 'v0.1.9');
+    assert.strictEqual(pickRelease('beta', [release('v0.1.3-beta.2'), release('v0.1.3-beta.10')]).tag_name, 'v0.1.3-beta.10');
+    assert.throws(() => pickRelease('latest', [release('v0.1.0-beta.1')]), (err: Error) => err instanceof ReleaseError && /No final release/.test(err.message));
+    assert.throws(() => pickRelease('beta', [release('v0.1.0')]), /No beta/);
+  });
+
+  test('a tag: that release, if it is a pre-release exactly when it is a beta', () => {
+    assert.strictEqual(pickRelease('v0.1.3-beta.2', releases).tag_name, 'v0.1.3-beta.2');
+    assert.strictEqual(pickRelease('v0.1.2', releases).tag_name, 'v0.1.2');
+    assert.throws(() => pickRelease('v0.1.4', releases), /No release v0.1.4/);
+    assert.throws(() => pickRelease('v0.1.10-beta.2', releases), /No release v0.1.10-beta.2/);
+    assert.throws(() => pickRelease('v0.1.0', [release('v0.1.0', true)]), /is a pre-release/);
+    assert.throws(() => pickRelease('v0.1.0-beta.1', [release('v0.1.0-beta.1', false)]), /is not a pre-release/);
+  });
+
+  test('its one .vsix', () => {
+    assert.deepStrictEqual(vsixAsset(release('v0.1.0', false, false, ['notes.txt', 'x-0.1.0.vsix'])), { name: 'x-0.1.0.vsix', url: 'https://example.test/x-0.1.0.vsix' });
+    assert.throws(() => vsixAsset(release('v0.1.0', false, false, [])), /has 0 .vsix files/);
+    assert.throws(() => vsixAsset(release('v0.1.0', false, false, ['a.vsix', 'b.vsix'])), /has 2 .vsix files/);
+  });
+
+  test('unpacking: only what is under extension/, and never a path that could leave the folder', () => {
+    assert.strictEqual(extensionEntry('extension/package.json'), 'package.json');
+    assert.strictEqual(extensionEntry('extension/dist/web/extension.js'), 'dist/web/extension.js');
+    for (const outside of ['extension.vsixmanifest', '[Content_Types].xml', 'extension/', 'extension/dist/']) {
+      assert.strictEqual(extensionEntry(outside), undefined, outside);
+    }
+    for (const unsafe of ['extension/../x', 'extension/dist/../../x', 'extension//x', 'extension/./x', 'extension/a\\..\\x', 'extension/C:/x']) {
+      assert.throws(() => extensionEntry(unsafe), (err: Error) => err instanceof ReleaseError && /Unsafe path/.test(err.message), unsafe);
+    }
   });
 });
 

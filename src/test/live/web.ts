@@ -11,6 +11,11 @@
 // file to anything that asks, so the key is good once only: the tests trade it for a second
 // secret, which they keep in memory, and the file is deleted at once (and when the run ends, if
 // it never was). The server answers only the test web server's origins (`allowedOrigin`).
+//
+// With FABRIC_LIVE_RELEASE, the extension under test is that release's .vsix, unpacked
+// (releaseDownload.ts). The test bundle is copied into its folder, and `SERVER_FILE` written
+// there: the test web server serves the tests from the extension's folder, and the tests must be
+// in it to share the extension's `vscode` API object (see .vscode-test-live.mjs).
 import { runTests } from '@vscode/test-web';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -21,12 +26,15 @@ import type { ServedConfig } from '../web/live';
 import { azureCliSignIn } from './azureCli';
 import { readLiveConfig } from './config';
 import { LiveFabric } from './fabricRest';
+import { prepareRelease } from './releaseDownload';
 import { prepareLiveRun } from './safety';
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
-/** Next to the test bundle, which reads it (see src/test/web/live.ts). Git-ignored, as dist/ is. */
-const SERVER_FILE = path.join(ROOT, 'dist', 'web', 'test', 'live-server.json');
-const TESTS = path.join(ROOT, 'dist', 'web', 'test', 'live.js');
+/** The test bundle's folder, in the extension's folder: the bundle reads `SERVER_FILE` there (see src/test/web/live.ts). */
+const TEST_DIR = path.join('dist', 'web', 'test');
+/** Next to the test bundle. Git-ignored, as dist/ is. */
+const SERVER_FILE = 'live-server.json';
+const TESTS = 'live.js';
 /** Its own project folder, emptied each run (the browser keeps its changes in memory). */
 const FOLDER = path.join(ROOT, '.vscode-test-web', 'live-project');
 /**
@@ -47,6 +55,15 @@ export function allowedOrigin(origin: string | undefined, port = TEST_WEB_PORT):
 
 async function main(): Promise<number> {
   const config = readLiveConfig();
+  const extension = config.release ? (await prepareRelease(config.release, ROOT)).extensionPath : ROOT;
+  const testDir = path.join(extension, TEST_DIR);
+  if (extension !== ROOT) {
+    fs.mkdirSync(testDir, { recursive: true });
+    for (const file of fs.readdirSync(path.join(ROOT, TEST_DIR)).filter((f) => f.startsWith(TESTS))) {
+      fs.copyFileSync(path.join(ROOT, TEST_DIR, file), path.join(testDir, file)); // live.js and its source map
+    }
+  }
+  const serverFile = path.join(testDir, SERVER_FILE);
   const signIn = azureCliSignIn();
   const fabric = new LiveFabric(signIn);
   await prepareLiveRun(fabric, config);
@@ -85,7 +102,7 @@ async function main(): Promise<number> {
         return send(403, { error: 'forbidden' });
       }
       key = undefined;
-      fs.rmSync(SERVER_FILE, { force: true });
+      fs.rmSync(serverFile, { force: true });
       secret = randomUUID();
       return send(200, { secret });
     }
@@ -109,14 +126,16 @@ async function main(): Promise<number> {
 
   fs.rmSync(FOLDER, { recursive: true, force: true });
   fs.mkdirSync(FOLDER, { recursive: true });
-  fs.writeFileSync(SERVER_FILE, JSON.stringify({ url: `http://127.0.0.1:${port}`, key }), { mode: 0o600 });
+  fs.writeFileSync(serverFile, JSON.stringify({ url: `http://127.0.0.1:${port}`, key }), { mode: 0o600 });
   try {
     await runTests({
       browserType: 'chromium',
       headless: true,
+      // The current release, as users run (@vscode/test-web defaults to Insiders), as `npm run test:web` does.
+      quality: 'stable',
       port: TEST_WEB_PORT,
-      extensionDevelopmentPath: ROOT,
-      extensionTestsPath: TESTS,
+      extensionDevelopmentPath: extension,
+      extensionTestsPath: path.join(testDir, TESTS),
       folderPath: FOLDER,
     });
     return 0;
@@ -124,7 +143,7 @@ async function main(): Promise<number> {
     console.error((err as Error).message);
     return 1;
   } finally {
-    fs.rmSync(SERVER_FILE, { force: true });
+    fs.rmSync(serverFile, { force: true });
     server.close();
   }
 }

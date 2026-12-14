@@ -48,7 +48,8 @@ src/
     live/             live tests against real Fabric workspaces (see Live Tests): suite.ts, run by
                       live.test.ts (desktop) and web/live.ts (web, started by web.ts); their REST
                       client, configuration and safety check don't import vscode (the REST client
-                      also runs in the browser; azureCli.ts signs it in on desktop); fixtures/ makes the
+                      also runs in the browser; azureCli.ts signs it in on desktop); release.ts and
+                      releaseDownload.ts get a release's .vsix to test; fixtures/ makes the
                       generated fixtures (npm run test:live-update-fixtures), portal/ the
                       portal-made ones (npm run test:live-portal)
     web/index.ts      browser test runners: index.ts for suite/, folder.ts for folder/; each imports
