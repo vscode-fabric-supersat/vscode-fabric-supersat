@@ -171,16 +171,45 @@ jobs:
             echo "::endgroup::"
           done
 
-      # TEMPORARY (#14): the desktop folder tests exit at once on Windows (-1, no output, no VS Code
-      # log). Run them alone, with Electron's own logging: passing alone means the second VS Code
-      # start in one job is the problem; failing alone, the folder run's launch arguments.
-      - name: Folder tests alone, with Electron's logging (temporary, #14)
+      # TEMPORARY (#14): on Windows the desktop folder tests' VS Code quits at once (-1, no output,
+      # no user data folder), even run alone. Start it with each of the folder run's extra launch
+      # arguments on its own, and a test entry point that does nothing: 0 = it started, else it didn't.
+      - name: Probe the folder run's launch arguments (temporary, #14)
         if: failure() && runner.os == 'Windows'
         shell: bash
         env:
           VSCODE_VERSION: ${{ steps.vscode.outputs.version }}
-          ELECTRON_ENABLE_LOGGING: '1'
-          ELECTRON_ENABLE_STACK_DUMPING: '1'
         run: |
-          ls -la .vscode-test/ || true
-          npx vscode-test --label folder --code-version "$VSCODE_VERSION"
+          echo 'exports.run = async () => {};' > "$RUNNER_TEMP/probe.js"
+          cat > "$RUNNER_TEMP/probe.mjs" <<'PROBE'
+          import { runTests } from '@vscode/test-electron';
+          import * as path from 'node:path';
+          const tmp = process.env.RUNNER_TEMP;
+          const folder = path.resolve('.vscode-test/folder-project');
+          const log = 'vscode-fabric-supersat.vscode-fabric-supersat:debug';
+          const probes = {
+            'nothing extra': [],
+            'the folder': [folder],
+            '--log <id>:debug': ['--log', log],
+            '--log=<id>:debug': [`--log=${log}`],
+            '--user-data-dir': [`--user-data-dir=${path.join(tmp, 'probe-user-data')}`],
+            'all, as the folder run': ['--log', log, `--user-data-dir=${path.join(tmp, 'probe-user-data-2')}`, folder],
+          };
+          for (const [name, launchArgs] of Object.entries(probes)) {
+            let result;
+            try {
+              await runTests({
+                version: process.env.VSCODE_VERSION,
+                extensionDevelopmentPath: path.resolve('.'),
+                extensionTestsPath: path.join(tmp, 'probe.js'),
+                launchArgs,
+              });
+              result = 'started (0)';
+            } catch (e) {
+              result = `FAILED: ${e?.message ?? e}`;
+            }
+            console.log(`::notice::Probe "${name}": ${result}`);
+          }
+          PROBE
+          cp "$RUNNER_TEMP/probe.mjs" ./probe.mjs
+          node ./probe.mjs
