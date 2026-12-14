@@ -1,0 +1,20 @@
+┌────────────────────────┐   CI: test  ┌──────────────────────┐
+│   Git Source Control   │ ───────────►│    Test Workspace    │
+│        Provider        │             └──────────────────────┘
+│    (source of truth)   │ CD: on pass ┌──────────────────────┐
+│                        │ ───────────►│ Production Workspace │
+└────────────────────────┘             └──────────────────────┘
+     ▲               ▲
+     │ fetch / push  │
+     ▼               ▼
+┌───────────┐   ┌───────────┐
+│  VS Code  │   │  VS Code  │ ◀[ Fabric Supersat Extension ]
+│ feature/A │   │ feature/B │  { local copy, run on local/remote kernel }
+└───────────┘   └───────────┘
+     ▲               ▲
+     │  run / sync   │
+     ▼               ▼
+┌─────────────────────────┐
+│  Development Workspace  │
+│ (shared storage stages) │
+└─────────────────────────┘
