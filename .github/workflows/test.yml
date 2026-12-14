@@ -1,4 +1,9 @@
 name: Tests
+# The run's title in the Actions list (by default it's the commit's title, which reads like a
+# workflow's name): the branch and what's tested. Only runs by hand get it: a called run is a job
+# of its Build VSIX run, named by the job's name below.
+run-name: >-
+  Tests on ${{ github.ref_name }}: ${{ inputs.os }}, VS Code ${{ inputs.vscode-version }}${{ inputs.web && ', web' || '' }}
 
 # The offline tests, called by the Build VSIX workflow once per combination of runner and VS Code
 # version: its package job needs them all, so a failing test builds no .vsix, and with it no beta

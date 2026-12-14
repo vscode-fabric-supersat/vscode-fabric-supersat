@@ -4,7 +4,7 @@
 
 - Build: **Windows desktop tests** in CI, in the current VS Code and 1.100.0, on `main` (or manually run from Build VSIX) #14.
 - Build: **macOS desktop tests** in CI, in the current VS Code and 1.100.0, on `main` (or manually run from Build VSIX) #15.
-- Build: **Workflow run titles** say what each run is (e.g. "Release v0.1.3", "Build VSIX on dev"), not the commit's title.
+- Build: **Workflow run titles** say what each run is (e.g. "Release v0.1.3", "Build VSIX on dev", "Tests on dev: ubuntu-latest, VS Code stable, web"), not the commit's title.
 - Fix: **macOS file watching** misses changes #15, the same fix as **Linux file watching** #17 in 0.1.1.
 - Fix: **Watcher backstop tests** ran on Windows, where the backstop isn't used #14.
 - Fix: **Folder tests on Windows** didn't start: VS Code took the log level argument as a path to open #14.
