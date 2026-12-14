@@ -4,13 +4,13 @@ import * as vscode from 'vscode';
 import { createExtension } from '../extension';
 import { getAuthSettings } from '../auth/settings';
 import { AzureCliTokenProvider } from './azureCli';
-import { watchFolderTree } from './folderTreeWatcher';
+import { BACKSTOP_PLATFORMS, watchFolderTree } from './folderTreeWatcher';
 
 export const { activate, deactivate } = createExtension({
   name: 'desktop',
   appendFile: (file, bytes) => appendFile(file.fsPath, bytes),
-  // Only Linux: VS Code's watcher there misses new folders (issue #17); other platforms use other backends.
-  watchFolderTree: process.platform === 'linux' ? watchFolderTree : undefined,
+  // Linux and macOS: VS Code's watcher there misses new folders (issues #17, #15).
+  watchFolderTree: BACKSTOP_PLATFORMS.includes(process.platform) ? watchFolderTree : undefined,
   platformTokenProviders: () => [
     new AzureCliTokenProvider({
       getTenant: () => getAuthSettings().tenant,

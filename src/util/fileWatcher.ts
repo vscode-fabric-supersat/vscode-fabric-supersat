@@ -1,7 +1,7 @@
 /**
  * File watchers for the extension's folder trees (`src/Notebooks/`, the Fabric Data Engineering
- * work folder): VS Code's watcher, merged on desktop Linux with a backstop that sees new
- * folders VS Code's misses (issue #17; the why and how are in `node/folderTreeWatcher.ts`).
+ * work folder): VS Code's watcher, merged on desktop Linux and macOS with a backstop that sees new
+ * folders VS Code's misses (issues #17, #15; the why and how are in `node/folderTreeWatcher.ts`).
  *
  * - `watchFiles` is used like `vscode.workspace.createFileSystemWatcher` with a
  *   `RelativePattern`. Where the platform has a backstop (`setFolderTreeWatch`, from
@@ -11,9 +11,9 @@
  * - The backstop's tree comes from the glob: its leading plain folders are the tree's top
  *   folder, the rest says how deep to watch and which files to report (`globTree`). A `**`
  *   has no depth of its own: the caller gives one, or there's no backstop.
- * - If the backstop fails (e.g. no inotify watches left), a warning is logged once per folder,
+ * - If the backstop fails (e.g. no inotify watches left on Linux), a warning is logged once per folder,
  *   and VS Code's watcher carries on alone.
- * - Several watchers of the same folder cost the kernel one inotify watch (libuv shares it).
+ * - Several watchers of the same folder cost the kernel one watch (libuv shares it).
  */
 import * as vscode from 'vscode';
 import { getLogger } from './logger';
@@ -34,7 +34,7 @@ let folderTreeWatch: FolderTreeWatch | undefined;
 /** Folders whose backstop failure was logged already. */
 const warned = new Set<string>();
 
-/** Sets the platform's backstop (desktop Linux), or none. */
+/** Sets the platform's backstop (desktop Linux and macOS), or none. */
 export function setFolderTreeWatch(watch: FolderTreeWatch | undefined): void {
   folderTreeWatch = watch;
 }

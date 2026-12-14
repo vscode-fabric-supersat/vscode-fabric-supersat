@@ -1,14 +1,14 @@
-// Desktop-only tests: the Linux watcher backstop (src/node/folderTreeWatcher.ts) on a real
-// temporary folder, with Node's fs.watch. Run on Linux only, the one platform the extension uses it
-// on (src/node/extension.ts): elsewhere fs.watch behaves differently (on Windows a watched folder
-// can't be deleted, and a deleted folder's files aren't reported), and VS Code's watcher has no gap.
+// Desktop-only tests: the watcher backstop (src/node/folderTreeWatcher.ts) on a real temporary
+// folder, with Node's fs.watch. Run only on the platforms the extension uses it on
+// (BACKSTOP_PLATFORMS: Linux and macOS): on Windows fs.watch behaves differently (a watched folder
+// can't be deleted, and a deleted folder's files aren't reported).
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { type FolderTreeOptions, type FolderTreeWatcher, nodeWatchFolder, type TreeEventKind, watchFolderTree } from '../../node/folderTreeWatcher';
+import { BACKSTOP_PLATFORMS, type FolderTreeOptions, type FolderTreeWatcher, nodeWatchFolder, type TreeEventKind, watchFolderTree } from '../../node/folderTreeWatcher';
 
-if (process.platform === 'linux') {
+if (BACKSTOP_PLATFORMS.includes(process.platform)) {
   suite('folderTreeWatcher', () => {
     let tmp: string;
     let watcher: FolderTreeWatcher | undefined;

@@ -144,7 +144,7 @@ export interface NamesWatchOptions extends AutosaveOptions {
   notify?: typeof notify;
   /** Reports why a save's names weren't applied; defaults to `reportError`. */
   report?: (title: string, err: unknown) => Promise<void>;
-  /** Watches the files a pattern matches on disk; defaults to `watchFiles` (VS Code's watcher, and the Linux backstop). */
+  /** Watches the files a pattern matches on disk; defaults to `watchFiles` (VS Code's watcher, and the Linux and macOS backstop). */
   watch?: (pattern: vscode.RelativePattern) => FileEvents;
   /** How long after a change on disk the watcher checks; defaults to 1s. */
   watchDelayMs?: number;

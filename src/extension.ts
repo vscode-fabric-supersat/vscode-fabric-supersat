@@ -25,7 +25,7 @@ export interface Platform {
   platformTokenProviders(context: vscode.ExtensionContext): TokenProvider[];
   /** Appends to a local file, where the platform can (see `setFileAppender`). */
   readonly appendFile?: FileAppender;
-  /** A backstop for VS Code's file watcher, which misses new folders on Linux (see `util/fileWatcher.ts`). */
+  /** A backstop for VS Code's file watcher, which misses new folders on Linux and macOS (see `util/fileWatcher.ts`). */
   readonly watchFolderTree?: FolderTreeWatch;
 }
 

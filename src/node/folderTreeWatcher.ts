@@ -1,11 +1,12 @@
 /**
- * A backstop for VS Code's file watcher on Linux (issue #17): watches a folder tree with
- * Node's non-recursive `fs.watch`, one inotify watch per folder.
+ * A backstop for VS Code's file watcher on Linux and macOS (issues #17, #15): watches a folder
+ * tree with Node's non-recursive `fs.watch`, one watch per folder (inotify on Linux, kqueue on macOS).
  *
  * **Why:** VS Code's recursive watcher (`@parcel/watcher`, inotify backend) doesn't scan or
  * watch a folder created while it runs, so the files written into a new folder, and sometimes
  * every later change in it, are never reported for the rest of the session
- * (parcel-bundler/watcher#97, microsoft/vscode#227252, microsoft/vscode#350854). Every
+ * (parcel-bundler/watcher#97, microsoft/vscode#227252, microsoft/vscode#350854). On macOS
+ * (FSEvents backend) a new folder's files were missed once in CI too (#15). Every
  * `createFileSystemWatcher` inside the workspace goes through that watcher, so no VS Code API
  * avoids it. This watcher is used alongside VS Code's, not instead of it: callers get some
  * events twice, and already skip files whose text hasn't changed.
@@ -30,6 +31,13 @@
 import { watch as fsWatch } from 'fs';
 import { readdir, stat } from 'fs/promises';
 import * as path from 'path';
+
+/**
+ * The platforms (`process.platform`) the extension uses this backstop on: where VS Code's
+ * watcher has been seen to miss new folders. Not Windows, where `fs.watch` locks the folders it
+ * watches (they can't be deleted) and doesn't report a deleted folder's files.
+ */
+export const BACKSTOP_PLATFORMS: readonly NodeJS.Platform[] = ['linux', 'darwin'];
 
 /** What happened to a file. */
 export type TreeEventKind = 'create' | 'change' | 'delete';

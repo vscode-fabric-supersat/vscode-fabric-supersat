@@ -99,9 +99,9 @@ suite('Notebook names, in an open project folder', () => {
     await until('Shared.yaml to be deleted', async () => (await vscode.workspace.fs.stat(uri).then(() => false, () => true)) || undefined);
   });
 
-  // The notebook's folder is new: on Linux, VS Code's watcher can miss a folder made while it
-  // runs, and the extension's backstop for it must see the first write (issue #17; Desktop and
-  // Web Rules > File Watching on Linux).
+  // The notebook's folder is new: on Linux and macOS, VS Code's watcher can miss a folder made while
+  // it runs, and the extension's backstop for it must see the first write (issues #17, #15; Desktop and
+  // Web Rules > File Watching on Linux and macOS).
   test('a <Name>.yaml changed on disk that disagrees with the header is warned about', async () => {
     await write(notebook('Clean', '.py'), FABRIC_CICD_EXAMPLE_PY);
     await write(notebook('Clean', '.yaml'), 'defaultLakehouse:\n  name: "WithoutSchema"\n  workspace: "Sales Test"\n');
