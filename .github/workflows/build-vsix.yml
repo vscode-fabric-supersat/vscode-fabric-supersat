@@ -5,6 +5,11 @@ on:
     branches: ['**'] # not tags: a release ships the .vsix built here for main's push of its commit
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: 'Also run the desktop tests on Windows'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ concurrency:
 
 jobs:
   # The offline desktop and web tests (.github/workflows/test.yml). Blocking: the build needs every
-  # test job, so a failing test makes no .vsix, and with it no beta.
+  # test job (and test-windows, when it runs), so a failing test makes no .vsix, and with it no beta.
   # - The current VS Code release, desktop and web.
   # - The oldest release package.json's engines.vscode allows, desktop only (keep it in step):
   #   passing there while the current release fails means VS Code changed.
@@ -36,8 +41,25 @@ jobs:
       vscode-version: ${{ matrix.vscode-version }}
       web: ${{ matrix.web }}
 
+  # The desktop tests on Windows (paths, line endings, the Azure CLI's az.cmd), current VS Code only:
+  # the web tests run in Chromium, which the Ubuntu job covers. Only for main, whose builds become
+  # betas, or a manual run with its box ticked (to try it on a branch); `inputs` is empty for pushes
+  # and pull requests.
+  test-windows:
+    name: Test (Windows)
+    if: github.ref == 'refs/heads/main' || inputs.windows
+    uses: ./.github/workflows/test.yml
+    with:
+      os: windows-latest
+      vscode-version: stable
+      web: false
+
   build:
-    needs: test
+    needs: [test, test-windows]
+    # A skipped job (test-windows, off main) would otherwise skip this one too.
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.test-windows.result == 'success' || needs.test-windows.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

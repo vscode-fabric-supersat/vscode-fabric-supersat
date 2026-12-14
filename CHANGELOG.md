@@ -2,6 +2,9 @@
 
 ## [0.1.3]
 
+- Build: **Windows desktop tests** in CI, on `main` (or by hand from Build VSIX) #14.
+- Build: **Release run titles** name a final release's tag, or say "Release beta".
+
 ## [0.1.2]
 
 - Doc: **README wording** refined for Quality Assurances and raising an issue.

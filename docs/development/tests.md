@@ -18,11 +18,12 @@ Every test script compiles first: `npm test`, `npm run test:live` and `npm run t
 
 ## Tests in CI
 
-The Build VSIX workflow runs these on every push and pull request, on Ubuntu (`.github/workflows/test.yml`, see [CI Build](ci-build.md)):
+The Build VSIX workflow runs these on every push and pull request, on Ubuntu unless it says otherwise (`.github/workflows/test.yml`, see [CI Build](ci-build.md)):
 
 - `npm test` and `npm run test:web` in the current VS Code release;
 - `npm test` in VS Code 1.100.0, the oldest release `engines.vscode` in `package.json` allows (raise both together). If it passes while the current release fails, VS Code changed;
 - `npm run test:vsix` on the `.vsix` it just built, which the other tests can't check: they run the development build from source.
+- `npm test` on Windows, in the current VS Code release, for pushes to `main` only (the builds that become betas). To try it on another branch, run **Actions → Build VSIX → Run workflow** with **Also run the desktop tests on Windows** ticked.
 
 They're blocking: no `.vsix` is uploaded, and so no beta released, unless they all pass. Each release's counts are in its release notes and the badges in the README's [Test Results](../../README.md#test-results) table (see [Releases](releases.md)). The [live tests](#live-tests) and the fixture updates aren't run in CI: run them by hand, and record their results in the [Test Results](../../README.md#test-results) table. Run the desktop and web tests locally before pushing too; for an older VS Code, `xvfb-run -a npm test -- --code-version 1.100.0`. To run the tests alone in CI, on any branch, runner or VS Code version, use **Actions → Tests → Run workflow**: it builds no `.vsix`.
 

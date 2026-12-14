@@ -90,7 +90,7 @@ jobs:
           path: .vscode-test-web/vscode-web-*
           key: vscode-web-${{ steps.versions.outputs.web }}
 
-      # Linux's cache folder: the web tests run on Ubuntu only.
+      # Linux's cache folder: Build VSIX runs the web tests on Ubuntu only.
       - name: Cache Playwright's Chromium
         if: inputs.web
         uses: actions/cache@v6

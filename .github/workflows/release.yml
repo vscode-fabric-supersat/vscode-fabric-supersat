@@ -1,4 +1,8 @@
 name: Release
+# The run's title in the Actions list: the tag of a final release, or "Release beta". A run title
+# can read only the github and inputs contexts, not package.json or a step's output, so a beta's
+# version can't be in it (its job log and release name it).
+run-name: ${{ github.event_name == 'push' && format('Release {0}', github.ref_name) || 'Release beta' }}
 
 # Perform a release: a beta for every successful build on main, a final version when its tag is pushed.
 # Uses GitHub Release for the .vsix, and GitHub Pages for the docs:
