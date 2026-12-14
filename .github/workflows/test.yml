@@ -155,7 +155,7 @@ jobs:
         shell: bash
         run: |
           for dir in .vscode-test/user-data .vscode-test/user-data-folder; do
-            log=$(ls -d "$dir"/logs/*/ 2>/dev/null | sort | tail -n 1)main.log
+            log=$(ls -d "$dir"/logs/*/ 2>/dev/null | sort | tail -n 1 || true)main.log # none: no error
             if [ -f "$log" ]; then
               echo "::group::$log"
               cat "$log"
@@ -170,3 +170,17 @@ jobs:
             cat "$log"
             echo "::endgroup::"
           done
+
+      # TEMPORARY (#14): the desktop folder tests exit at once on Windows (-1, no output, no VS Code
+      # log). Run them alone, with Electron's own logging: passing alone means the second VS Code
+      # start in one job is the problem; failing alone, the folder run's launch arguments.
+      - name: Folder tests alone, with Electron's logging (temporary, #14)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        env:
+          VSCODE_VERSION: ${{ steps.vscode.outputs.version }}
+          ELECTRON_ENABLE_LOGGING: '1'
+          ELECTRON_ENABLE_STACK_DUMPING: '1'
+        run: |
+          ls -la .vscode-test/ || true
+          npx vscode-test --label folder --code-version "$VSCODE_VERSION"
