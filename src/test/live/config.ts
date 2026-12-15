@@ -7,11 +7,12 @@ export const LIVE_VARIABLES = {
   test: ['FABRIC_LIVE_TEST', 'name of the Test workspace'],
   prod: ['FABRIC_LIVE_PROD', 'name of the Prod workspace'],
 } as const;
-/** Set to 1 to include Publish Environment, which can take many minutes. */
+/** Set to 0 to leave out Publish Environment, which can take many minutes. On by default. */
 export const PUBLISH_VARIABLE = 'FABRIC_LIVE_PUBLISH';
 /**
- * Set to 1 to include the tests of two workspaces with one name: the account's personal
- * "My workspace" and a shared one of that name (see `sameNamePair` in safety.ts).
+ * Set to 0 to leave out the tests of two workspaces with one name: the account's personal
+ * "My workspace" and a shared one of that name (see `sameNamePair` in safety.ts). On by default:
+ * without the personal workspace on an active capacity, they fail, saying why.
  */
 export const SAME_NAME_VARIABLE = 'FABRIC_LIVE_SAME_NAME';
 /**
@@ -54,11 +55,19 @@ export function readLiveConfig(env: Record<string, string | undefined> = process
   if (new Set([dev, test, prod].map((n) => n.toLowerCase())).size !== 3) {
     throw new LiveConfigError(`${Object.values(LIVE_VARIABLES).map(([name]) => name).join(', ')} must name three different workspaces.`);
   }
+  /** A switch on unless set to 0; any other value but 1 or blank is refused, so "false" can't mean on. */
+  const on = (name: string) => {
+    const value = env[name]?.trim() ?? '';
+    if (!['', '0', '1'].includes(value)) {
+      throw new LiveConfigError(`${name} must be 0 (off) or 1 (on, the default), not "${value}".`);
+    }
+    return value !== '0';
+  };
   const release = env[RELEASE_VARIABLE]?.trim();
   if (release && !RELEASE_SPEC.test(release)) {
     throw new LiveConfigError(`${RELEASE_VARIABLE} must be a release's tag (v0.1.0-beta.1, v0.1.0), beta or latest, not "${release}".`);
   }
-  return { dev, test, prod, publish: env[PUBLISH_VARIABLE] === '1', sameName: env[SAME_NAME_VARIABLE] === '1', ...(release ? { release } : {}) };
+  return { dev, test, prod, publish: on(PUBLISH_VARIABLE), sameName: on(SAME_NAME_VARIABLE), ...(release ? { release } : {}) };
 }
 
 /** The portal runner's own variables (`npm run test:live-portal`), all optional. */

@@ -582,7 +582,7 @@ function liveTests(): void {
     assert.deepStrictEqual(await readBytes(library(ENV)), utf8(LIBRARY_TEXT));
   });
 
-  test(`Publish Environment (only with ${PUBLISH_VARIABLE}=1: it can take many minutes)`, async function () {
+  test(`Publish Environment (it can take many minutes; off with ${PUBLISH_VARIABLE}=0)`, async function () {
     if (!config.publish) {
       this.skip();
     }
@@ -797,7 +797,7 @@ function liveTests(): void {
     assert.deepStrictEqual((await fabric.items(ws.test.id)).filter((i) => ['Notebook', 'Environment'].includes(i.type)).map((i) => i.displayName), []);
   });
 
-  suite(`two workspaces named "${SAME_NAME}": the personal one and a shared one (only with ${SAME_NAME_VARIABLE}=1)`, sameNameTests);
+  suite(`two workspaces named "${SAME_NAME}": the personal one and a shared one (off with ${SAME_NAME_VARIABLE}=0)`, sameNameTests);
 }
 
 /**

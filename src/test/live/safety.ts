@@ -1,6 +1,6 @@
 // Shared by the live runners (no `vscode`): the check that refuses to run against a workspace
 // that isn't clearly one for these tests, and deleting what the tests made.
-import type { LiveConfig } from './config';
+import { type LiveConfig, SAME_NAME_VARIABLE } from './config';
 import type { Folder, Item, LiveFabric, Workspace } from './fabricRest';
 
 /**
@@ -135,7 +135,7 @@ export class SameNamePairError extends Error {}
 
 /**
  * The account's personal "My workspace" and a shared workspace of the same name, for the tests
- * of two workspaces with one name (`FABRIC_LIVE_SAME_NAME=1`). Creates the shared one if there
+ * of two workspaces with one name (on unless `FABRIC_LIVE_SAME_NAME=0`). Creates the shared one if there
  * isn't one (on `dev`'s capacity, with the marker), and renames it back if a run stopped while
  * it was renamed. Never deletes either.
  *
@@ -147,7 +147,7 @@ export class SameNamePairError extends Error {}
  * marked stops the pair's tests (`SameNamePairError`), saying why.
  */
 export async function sameNamePair(client: LiveFabric, dev: Workspace, log: (line: string) => void = console.log): Promise<SameNamePair> {
-  const fail = (why: string) => new SameNamePairError(`The tests of two workspaces named "${SAME_NAME}" can't run: ${why}`);
+  const fail = (why: string) => new SameNamePairError(`The tests of two workspaces named "${SAME_NAME}" can't run (${SAME_NAME_VARIABLE}=0 leaves them out): ${why}`);
   const all = await client.workspaces();
   const personals = all.filter((w) => w.type === 'Personal');
   if (personals.length !== 1 || personals[0].displayName !== SAME_NAME) {
@@ -200,7 +200,7 @@ export async function sameNamePair(client: LiveFabric, dev: Workspace, log: (lin
 
 /**
  * What the live runners do before VS Code starts: the safety check (throws, so nothing runs),
- * then deleting what an earlier run left. With `FABRIC_LIVE_SAME_NAME=1`, also the pair named
+ * then deleting what an earlier run left. Unless `FABRIC_LIVE_SAME_NAME=0`, also the pair named
  * "My workspace" (created if missing), and its leftovers (prefixed items only, in both). The
  * pair failing doesn't stop the run: it's said here, and the pair's tests fail with the reason.
  */

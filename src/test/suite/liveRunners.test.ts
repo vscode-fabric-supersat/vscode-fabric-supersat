@@ -74,11 +74,20 @@ class FakeLive {
 const item = (id: string, type: string, displayName = `${PREFIX}${id}`): Item => ({ id, type, displayName });
 
 suite('Live runners: configuration', () => {
-  test('the three names, trimmed; Publish only with FABRIC_LIVE_PUBLISH=1', () => {
-    assert.deepStrictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_DEV: '  Sales [Dev] ' }), { dev: 'Sales [Dev]', test: 'Sales [Test]', prod: 'Sales [Prod]', publish: false, sameName: false });
-    assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_SAME_NAME: '1' }).sameName, true);
-    assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_PUBLISH: '1' }).publish, true);
-    assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_PUBLISH: 'yes' }).publish, false);
+  test('the three names, trimmed; Publish and the same-name tests on unless set to 0', () => {
+    assert.deepStrictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_DEV: '  Sales [Dev] ' }), { dev: 'Sales [Dev]', test: 'Sales [Test]', prod: 'Sales [Prod]', publish: true, sameName: true });
+    for (const [value, on] of [['1', true], [' ', true], ['0', false], [' 0 ', false]] as const) {
+      assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_PUBLISH: value }).publish, on, `publish ${value}`);
+      assert.strictEqual(readLiveConfig({ ...ENV, FABRIC_LIVE_SAME_NAME: value }).sameName, on, `same name ${value}`);
+    }
+  });
+
+  test('a switch set to anything but 0, 1 or blank stops it, so "false" can’t mean on', () => {
+    for (const name of ['FABRIC_LIVE_PUBLISH', 'FABRIC_LIVE_SAME_NAME']) {
+      for (const value of ['yes', 'false', 'off', '00']) {
+        assert.throws(() => readLiveConfig({ ...ENV, [name]: value }), (err: Error) => err instanceof LiveConfigError && err.message === `${name} must be 0 (off) or 1 (on, the default), not "${value}".`);
+      }
+    }
   });
 
   test('a missing or blank name stops it, saying what to set', () => {
