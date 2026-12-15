@@ -104,6 +104,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The release scripts' own tests (scripts/*.test.mjs): the test results and badges, the live
+      # results recorder.
+      - name: Test the release scripts
+        run: npm run test:scripts
+
       # README.md's test results badges read vX.Y/tests-<row>.json on the docs site, for package.json's
       # X.Y (see docs/development/releases.md): raising the minor version changes them all.
       - name: Check the test results badges

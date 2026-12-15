@@ -13,6 +13,8 @@
 | `npm run test:live-web` | Run the same live tests in VS Code for the Web, in headless Chromium. Opt-in: see [Live Tests](#live-tests). |
 | `npm run test:live-update-fixtures` | Make the test fixtures' samples in the live Dev workspace and rewrite `src/test/suite/fixtures/fabric/` from Fabric's exports. Opt-in: see [Live Tests](#live-tests). |
 | `npm run test:live-portal` | The same for the samples only the Fabric portal makes, by driving it in Chromium, and report how each differs from the same sample made through the API. Opt-in: see [Live Tests](#live-tests). |
+| `npm run test:live-upload -- <tag>` | Upload the live tests' and fixture updates' results recorded for a release to it. See [Live Tests](#live-tests). |
+| `npm run test:scripts` | The release scripts' own tests (`scripts/*.test.mjs`), with Node's test runner. |
 
 Every test script compiles first: `npm test`, `npm run test:live` and `npm run test:live-web` the tests and the extension (`pretest`, `pretest:live`, `pretest:live-web`), `npm run test:web` the extension and its test bundles (`pretest:web`), and `npm run test:vsix`, `npm run test:live-update-fixtures` and `npm run test:live-portal` the tests only (`pretest:vsix`, `pretest:live-update-fixtures`, `pretest:live-portal`). The web run has fewer tests because the desktop-only ones (Azure CLI sign-in, diagnostic files appended with Node's file system, and the check that the browser runners include every test file) can't run in a browser.
 
@@ -26,7 +28,7 @@ The Build VSIX workflow runs these on every push and pull request, on Ubuntu unl
 - `npm test` on Windows, in the current VS Code release and in 1.100.0, for pushes to `main` only (the builds that become betas); the watcher backstop's tests are left out, as the extension uses it on Linux and macOS only. To try it on another branch, run **Actions → Build VSIX → Run workflow** with **Also run the desktop tests on Windows** ticked.
 - `npm test` on macOS, on the same terms, with **Also run the desktop tests on macOS** to try it on another branch.
 
-They're blocking: no `.vsix` is uploaded, and so no beta released, unless they all pass. Each release's counts are in its release notes and the badges in the README's [Test Results](../../README.md#test-results) table (see [Releases](releases.md)). The [live tests](#live-tests) and the fixture updates aren't run in CI: run them by hand, and record their results in the [Test Results](../../README.md#test-results) table. Run the desktop and web tests locally before pushing too; for an older VS Code, `xvfb-run -a npm test -- --code-version 1.100.0`. To run the tests alone in CI, on any branch, runner or VS Code version, use **Actions → Tests → Run workflow**: it builds no `.vsix`.
+They're blocking: no `.vsix` is uploaded, and so no beta released, unless they all pass. Each release's counts are in its release notes and the badges in the README's [Test Results](../../README.md#test-results) table (see [Releases](releases.md)). The [live tests](#live-tests) and the fixture updates aren't run in CI: run them manually against a release, and upload their results to it. Run the desktop and web tests locally before pushing too; for an older VS Code, `xvfb-run -a npm test -- --code-version 1.100.0`. To run the tests alone in CI, on any branch, runner or VS Code version, use **Actions → Tests → Run workflow**: it builds no `.vsix`.
 
 ## Running Tests on Headless Linux
 
@@ -72,7 +74,7 @@ Import new test files in `src/test/web/folder.ts`.
   FABRIC_LIVE_DEV="Sales [Dev]" FABRIC_LIVE_TEST="Sales [Test]" FABRIC_LIVE_PROD="Sales [Prod]" xvfb-run -a npm run test:live
   ```
 
-- **A release** is tested in place of the local build with `FABRIC_LIVE_RELEASE`: a release's tag (`v0.1.0-beta.1`, `v0.1.0`), `beta` for the newest beta, or `latest` for the newest final release. The runner downloads its `.vsix` from GitHub Releases into `.vscode-test/live-release/` and runs the checkout's tests against it, so check out the release's tag first: it refuses to start otherwise, or with changes in the checkout.
+- **A release** is tested in place of the local build with `FABRIC_LIVE_RELEASE`: a release's tag (`v0.1.0-beta.1`, `v0.1.0`), `beta` for the newest beta, or `latest` for the newest final release. The runner downloads its `.vsix` from GitHub Releases into `.vscode-test/live-release/` and runs the checkout's tests against it, so check out the release's tag first: it refuses to start otherwise, or with changes in the checkout. The live tests and fixture updates then record their results for the release's tag (`scripts/live-results.mjs`, in `.vscode-test/live-results/`), for `npm run test:live-upload -- <tag>` to add to its `test-results-<version>.json` (see [Releases](releases.md)). Without it, nothing is recorded.
 - **Every test runs by default.** To leave one out, set its variable to `0` (any value but `0`, `1` or blank is refused):
   - `FABRIC_LIVE_PUBLISH=0`: Publish Environment, which can add many minutes.
   - `FABRIC_LIVE_SAME_NAME=0`: the tests of workspaces with the same name, below.

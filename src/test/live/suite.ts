@@ -193,7 +193,8 @@ export function defineLiveSuite(liveHost: LiveHost): void {
   config = host.config;
   fabric = host.fabric;
   ({ dev: DEV, test: TEST, prod: PROD } = config);
-  suite(`Live (${host.kind}): the extension against real Fabric workspaces`, liveTests);
+  // VS Code's version in the title: scripts/live-results.mjs reads it from the output (LIVE_TITLE there).
+  suite(`Live (${host.kind}, VS Code ${vscode.version}): the extension against real Fabric workspaces`, liveTests);
 }
 
 function liveTests(): void {

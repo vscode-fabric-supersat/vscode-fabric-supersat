@@ -11,17 +11,21 @@
 //   v0.3-beta.1/  one per beta: minor and beta number (a patch's beta rebuilds the same-numbered one)
 //   versions.json for the version dropdown:
 //                 { "latest": "v0.2" | null, "versions": ["v0.2", "v0.1"],
-//                   "betas": { "v0.3-beta.1": "v0.3.0-beta.1" } }
+//                   "betas": { "v0.3-beta.1": "v0.3.0-beta.1" },
+//                   "built": { "v0.3-beta.1": "v0.3.0-beta.1", "v0.2-beta.1": "v0.2.0-beta.1" } }
 //                 "betas" are the open ones, folder to tag: a final release of a beta's version (or a
-//                 newer one) closes it. A closed beta's folder stays, for links to it.
+//                 newer one) closes it. A closed beta's folder stays, for links to it, and can be
+//                 rebuilt (for example for new test results) without opening it again. "built" is
+//                 each beta folder's last tag built, open or closed: a beta's build is refused when
+//                 its folder has a newer beta's docs.
 //   index.html    redirects to latest/; 404.html: latest/'s; .nojekyll: no Jekyll on GitHub Pages
-//   vX.Y/tests*.json the test results badges' data (README.md's Test Results table: shields.io
-//                 endpoint badges, see scripts/test-badges.mjs), for package.json's minor version:
-//                 written by every build, before that minor's release too (then they're the only files
-//                 in vX.Y/, and versions.json doesn't list it). Given in TESTS_BADGES by the Release
-//                 workflow, for each beta and final release; otherwise the ones there are kept (a
-//                 build empties the folder it builds); a badge README.md shows with neither is
-//                 "pending", and so is tests.json (the badge in v0.1.0's README).
+//   <folder>/tests*.json the test results badges' data (README.md's Test Results table: shields.io
+//                 endpoint badges, see scripts/test-badges.mjs). A version's build writes them in each
+//                 folder it builds, from that release's test-results-<version>.json on GitHub Releases, and the
+//                 home page's badges read them there (.vitepress/config.mts): a beta's folder shows the
+//                 beta's results, vX.Y/ (and latest/) its newest final release's. README.md itself
+//                 reads vX.Y/: before a minor's first final release, a build of dev writes "no results"
+//                 (and "not run") there for any badge it shows that's missing.
 //
 // `build` builds the docs in this working tree as the given version: check out the version's tag to
 // build it. A version's folder is only written when that version is built, so older folders
@@ -31,7 +35,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BADGE_FILE, isEndpointBadge, pendingBadge } from './test-badges.mjs';
+import { folderBadges, parseResults, resultsFile } from './test-badges.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = '/vscode-fabric-supersat/'; // the GitHub Pages project site's path
@@ -45,12 +49,10 @@ if (!siteArg || (command !== 'build' && command !== 'serve') || (command === 'bu
 }
 const site = path.resolve(siteArg);
 if (command === 'build') {
-  try {
-    build(arg);
-  } catch (e) {
+  build(arg).catch(e => {
     console.error(e instanceof Error ? e.message : e);
     process.exit(1);
-  }
+  });
 } else {
   serve(Number(arg) || 8080);
 }
@@ -74,12 +76,13 @@ function compareVersions(a, b) {
   return i < 0 ? 0 : pa[i] - pb[i];
 }
 
-function build(version) {
+async function build(version) {
   const versionsFile = path.join(site, 'versions.json');
   const versions = fs.existsSync(versionsFile)
     ? JSON.parse(fs.readFileSync(versionsFile, 'utf8'))
     : { latest: null, versions: [] };
   versions.betas ??= {};
+  versions.built ??= { ...versions.betas };
   delete versions.beta; // the earlier single beta/ folder's entry
 
   // What to build: [folder, git ref for links to repo files, the version dropdown's title].
@@ -95,15 +98,19 @@ function build(version) {
       throw new Error(`Not a version: ${version}. Give dev or a version tag such as v0.1.0 or v0.1.0-beta.1.`);
     }
     if (m[4]) {
-      // A beta: vX.Y-beta.N/, unless a newer open beta's docs are there.
+      // A beta: vX.Y-beta.N/, unless a newer beta's docs are there. Built again once closed
+      // (its tag already built there, and no longer open), it stays closed.
       const folder = `v${m[1]}.${m[2]}${m[4]}`;
-      const there = versions.betas[folder];
+      const there = versions.built[folder] ?? versions.betas[folder];
       if (there && compareVersions(version, there) < 0) {
         throw new Error(`${folder}/ has the docs of a newer beta, ${there}: ${version} would replace them.`);
       }
-      versions.betas[folder] = version;
-      versions.betas = Object.fromEntries(Object.entries(versions.betas)
-        .sort(([, a], [, b]) => compareVersions(b, a)));
+      if (!(there === version && !(folder in versions.betas))) {
+        versions.betas[folder] = version;
+        versions.betas = Object.fromEntries(Object.entries(versions.betas)
+          .sort(([, a], [, b]) => compareVersions(b, a)));
+      }
+      versions.built[folder] = version;
       builds.push([folder, version, version]);
     } else {
       // A final release: its minor's folder, and latest/ if it's the newest. Its betas are done.
@@ -125,7 +132,7 @@ function build(version) {
     }
   }
 
-  const badges = testsBadges();
+  const results = version === 'dev' ? undefined : await releaseResults(version);
 
   fs.mkdirSync(site, { recursive: true });
   for (const [folder, ref, label] of builds) {
@@ -142,7 +149,7 @@ function build(version) {
     }
   }
 
-  badges.write();
+  writeBadges(builds.map(([folder]) => folder), version, results);
   fs.writeFileSync(versionsFile, JSON.stringify(versions, null, 2) + '\n');
   fs.writeFileSync(path.join(site, 'index.html'), [
     '<!DOCTYPE html>',
@@ -160,54 +167,55 @@ function build(version) {
     `latest release: ${versions.latest ?? 'none yet'}`);
 }
 
+/** The repository's `owner/name`, from package.json's repository URL. */
+function repository() {
+  const { repository } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  return /github\.com\/([^/]+\/[^/.]+)/.exec(repository.url)[1];
+}
+
+/** A release's test-results-<version>.json from GitHub Releases (public), or undefined if it has none. */
+async function releaseResults(tag) {
+  const url = `https://github.com/${repository()}/releases/download/${tag}/${resultsFile(tag)}`;
+  const response = await fetch(url);
+  if (response.status === 404) {
+    console.warn(`${tag} has no ${resultsFile(tag)}: its badges read "no results".`);
+    return undefined;
+  }
+  if (!response.ok) {
+    throw new Error(`Downloading ${url}: ${response.status}`);
+  }
+  return parseResults(await response.text(), url);
+}
+
 /**
- * The test results badges' files, vX.Y/tests*.json for package.json's version: read before the build
- * (which may empty vX.Y/), written after it.
+ * The test results badges' files (see the top of this file): in each folder built for a release,
+ * from its results; for dev, in README.md's vX.Y/, only those missing.
  */
-function testsBadges() {
-  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  const minor = `v${version.split('.').slice(0, 2).join('.')}`;
-  const folder = path.join(site, minor);
-  const parse = (json) => {
-    try {
-      return JSON.parse(json);
-    } catch {
-      return undefined;
-    }
-  };
-
-  // The ones there, then the ones README.md shows (and tests.json) as pending if missing, then the
-  // ones given (empty when not given: the workflow sets TESTS_BADGES either way).
-  const badges = {};
-  for (const file of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
-    const badge = BADGE_FILE.test(file) ? parse(fs.readFileSync(path.join(folder, file), 'utf8')) : undefined;
-    if (isEndpointBadge(badge)) {
-      badges[file] = badge;
-    }
-  }
+function writeBadges(folders, version, results) {
+  const { version: packageVersion } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const minor = `v${packageVersion.split('.').slice(0, 2).join('.')}`;
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-  const shown = [...readme.matchAll(new RegExp(`/vscode-fabric-supersat/${minor.replace('.', '\\.')}/(tests[a-z0-9.-]*\\.json)`, 'g'))]
-    .map(m => m[1]);
-  for (const file of ['tests.json', ...shown]) {
-    badges[file] ??= pendingBadge(file === 'tests.json' ? `tests · ${minor}` : minor);
-  }
-  const given = process.env.TESTS_BADGES ? parse(process.env.TESTS_BADGES) : {};
-  if (typeof given !== 'object' || given === null ||
-    !Object.entries(given).every(([file, badge]) => BADGE_FILE.test(file) && isEndpointBadge(badge))) {
-    throw new Error(`TESTS_BADGES isn't shields.io endpoint badges by file name: ${process.env.TESTS_BADGES}`);
-  }
-  Object.assign(badges, given);
-
-  return {
-    write() {
-      fs.mkdirSync(folder, { recursive: true });
-      for (const [file, badge] of Object.entries(badges).sort()) {
-        const json = JSON.stringify(badge);
-        fs.writeFileSync(path.join(folder, file), json + '\n');
-        console.log(`Test results badge, ${minor}/${file}: ${json}`);
+  const shown = [...new Set([...readme.matchAll(new RegExp(`/vscode-fabric-supersat/${minor.replace('.', '\\.')}/(tests[a-z0-9.-]*\\.json)`, 'g'))]
+    .map(m => m[1]))];
+  const write = (folder, badges, keep) => {
+    fs.mkdirSync(path.join(site, folder), { recursive: true });
+    for (const [file, badge] of Object.entries(badges).sort()) {
+      const target = path.join(site, folder, file);
+      if (keep && fs.existsSync(target)) {
+        continue;
       }
-    },
+      const json = JSON.stringify(badge);
+      fs.writeFileSync(target, json + '\n');
+      console.log(`Test results badge, ${folder}/${file}: ${json}`);
+    }
   };
+  if (version === 'dev') {
+    write(minor, folderBadges(undefined, shown, minor), true);
+  } else {
+    for (const folder of folders) {
+      write(folder, folderBadges(results, shown, version), false);
+    }
+  }
 }
 
 function serve(port) {

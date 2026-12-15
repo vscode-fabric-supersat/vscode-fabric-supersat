@@ -71,13 +71,22 @@ async function releases(repo: string): Promise<GitHubRelease[]> {
   }
 }
 
-/** Finds the release `spec` names, checks the checkout, and unpacks its `.vsix` (see the top of this file). */
-export async function prepareRelease(spec: string, root: string): Promise<ReleaseBuild> {
+/**
+ * The release `spec` names (a tag, `beta` or `latest`), once the checkout is checked to be its
+ * commit. Also used by scripts/live-results.mjs, which records a run's results for the tag.
+ */
+export async function findRelease(spec: string, root: string): Promise<{ tag: string; commit: string; release: GitHubRelease }> {
   const repo = repository(root);
   const release = pickRelease(spec, await releases(repo));
   const tag = release.tag_name;
   const { sha: commit } = await github<{ sha: string }>(`/repos/${repo}/commits/${encodeURIComponent(tag)}`);
   checkCheckout(root, tag, commit);
+  return { tag, commit, release };
+}
+
+/** Finds the release `spec` names, checks the checkout, and unpacks its `.vsix` (see the top of this file). */
+export async function prepareRelease(spec: string, root: string): Promise<ReleaseBuild> {
+  const { tag, commit, release } = await findRelease(spec, root);
 
   const asset = vsixAsset(release);
   const response = await fetch(asset.url);

@@ -2,7 +2,8 @@
 
 ## [0.1.4]
 
-- Build: **Live tests of released .vsix**: beta or final released `.vsix` from GitHub Releases tested against live Fabric workspaces.
+- Build: **Live tests of released .vsix**: beta or final released `.vsix` from GitHub Releases tested against live Fabric workspaces #16.
+- Build: **Test results on every release**: a `test-results-<version>.json` on each GitHub Release (CI, live and fixture results; live and fixture ones carried over with their version and date), and each docs folder's badges from its own release #16.
 
 ## [0.1.3]
 

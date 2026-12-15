@@ -16,10 +16,11 @@ run-name: ${{ github.event_name == 'push' && format('Release {0}', github.ref_na
 # Both are on main only. The .vsix is built once, by the Build VSIX workflow on main's push of that
 # commit: a beta is that .vsix stamped with the beta version (scripts/vsix-version.py), a final
 # release is that .vsix as built (checked to be the beta's build). Nothing is built here.
-# The test counts of that Build VSIX run go in the release notes and in the test results badges'
-# files, vX.Y/tests-<row>.json on the docs site (README.md's Test Results table shows them, see
-# scripts/test-badges.mjs): for each beta, and for the final release (the same run as its beta, so
-# the same counts).
+# Each release has its test results, test-results-<version>.json (scripts/test-badges.mjs), as an asset: a
+# beta's from that Build VSIX run's test counts, with the previous release's manually run results (the
+# live tests, the fixture updates) carried over; a final release's is its beta's (the same .vsix),
+# including any manually run results uploaded for the beta since (scripts/live-results.mjs). They go in
+# the release notes, and its docs build makes the test results badges from them.
 
 on:
   workflow_run:
@@ -50,7 +51,6 @@ jobs:
       actions: read # to download the CI build
     outputs:
       tag: ${{ steps.check.outputs.tag }}
-      badges: ${{ steps.tests.outputs.badges }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -140,24 +140,41 @@ jobs:
           echo "vsix=${found[0]}" >> "$GITHUB_OUTPUT"
           echo "run=$id" >> "$GITHUB_OUTPUT"
 
-      # From the test jobs' counts (.github/workflows/test.yml, and the build job's smoke test): the
-      # badges, as shields.io endpoint badges' JSON by file name, and a line for the release notes.
-      - name: Count the tests
-        id: tests
+      # test-results-<version>.json (see the top of this file), and its lines for the release notes. A beta's:
+      # the test jobs' counts (.github/workflows/test.yml, and the build job's smoke test), and the
+      # manually run rows of the newest release made before it that has results. A final release's: its
+      # beta's, downloaded now, so manually run results uploaded for the beta since are included.
+      - name: Write the test results
         if: steps.check.outputs.tag
         env:
           TAG: ${{ steps.check.outputs.tag }}
           RUN: ${{ steps.ci.outputs.run }}
+          BETA: ${{ steps.check.outputs.beta }}
+          RELEASED_BETA: ${{ steps.check.outputs.released_beta }}
         run: |
-          mapfile -t files < <(find "$RUNNER_TEMP/ci" -type f -name test-counts.json)
-          if [ "${#files[@]}" = 0 ]; then
-            echo "::error::No test counts in run $RUN."
-            exit 1
+          fail() { echo "::error::$1"; exit 1; }
+          results="$RUNNER_TEMP/test-results-${TAG#v}.json"
+          if [ "$BETA" = true ]; then
+            mapfile -t files < <(find "$RUNNER_TEMP/ci" -type f -name test-counts.json)
+            [ "${#files[@]}" != 0 ] || fail "No test counts in run $RUN."
+            # Releases, newest first; the first with results is the previous one.
+            previous=-
+            for t in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
+              if gh release download "$t" --pattern "test-results-${t#v}.json" --dir "$RUNNER_TEMP/previous" 2> /dev/null; then
+                echo "Carrying over the manually run results of $t"
+                previous="$RUNNER_TEMP/previous/test-results-${t#v}.json"
+                break
+              fi
+            done
+            node scripts/test-badges.mjs release "$TAG" "$previous" "${files[@]}" > "$results"
+          else
+            beta_results="test-results-${RELEASED_BETA#v}.json"
+            gh release download "$RELEASED_BETA" --pattern "$beta_results" --dir "$RUNNER_TEMP/beta-results" ||
+              fail "$RELEASED_BETA has no $beta_results."
+            node scripts/test-badges.mjs final "$TAG" "$RUNNER_TEMP/beta-results/$beta_results" > "$results"
           fi
-          result=$(node scripts/test-badges.mjs release "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" "${files[@]}")
-          echo "$result" | jq .
-          echo "badges=$(echo "$result" | jq -c .badges)" >> "$GITHUB_OUTPUT"
-          echo "$result" | jq -r .notes > "$RUNNER_TEMP/tests.md"
+          cat "$results"
+          node scripts/test-badges.mjs notes "$results" > "$RUNNER_TEMP/tests.md"
 
       # vscode-fabric-supersat-<version>.vsix: the final release ships the CI build as it is; a beta
       # ships it with the beta's version stamped in.
@@ -232,12 +249,12 @@ jobs:
         run: |
           if [ "$BETA" = true ]; then
             # Tags the commit too.
-            gh release create "$TAG" "$VSIX" --target "$COMMIT" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            gh release create "$TAG" "$VSIX" "$RUNNER_TEMP/test-results-${TAG#v}.json" --target "$COMMIT" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
               --prerelease --latest=false
           else
             # Latest only if it's the newest final release (not a patch of an older minor).
             newest=$( (gh release view --json tagName --jq .tagName 2> /dev/null; echo "$TAG") | sort -V | tail -n 1)
-            gh release create "$TAG" "$VSIX" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            gh release create "$TAG" "$VSIX" "$RUNNER_TEMP/test-results-${TAG#v}.json" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
               --latest="$([ "$newest" = "$TAG" ] && echo true || echo false)"
           fi
 
@@ -254,4 +271,3 @@ jobs:
     uses: ./.github/workflows/build-docs.yml
     with:
       version: ${{ needs.release.outputs.tag }}
-      tests-badges: ${{ needs.release.outputs.badges }}

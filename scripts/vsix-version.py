@@ -1,5 +1,8 @@
 # Copies a built .vsix with another version: only the version in extension/package.json and in
-# extension.vsixmanifest changes; every other file, the code included, is copied byte for byte.
+# extension.vsixmanifest changes, and for a beta (X.Y.Z-beta.N) its README's test results badges,
+# which read their minor's folder on the docs site (vX.Y/), read the beta's (vX.Y-beta.N/), as its
+# docs' home page does (see scripts/docs-site.mjs); every other file, the code included, is copied
+# byte for byte.
 # The Release workflow stamps a beta's version on the CI build this way, so a beta is the very
 # build its final release ships, without building again.
 #
@@ -21,6 +24,11 @@ STAMPS = {
     'extension/package.json': rb'("version"\s*:\s*")[^"]*(")',
     'extension.vsixmanifest': rb'(<Identity\s[^>]*?Version=")[^"]*(")',
 }
+m = re.fullmatch(r'(\d+)\.(\d+)\.\d+-beta\.(\d+)', version)
+# README.md is extension/readme.md in a .vsix. It may have no badges (nothing to change).
+BADGES = ('extension/readme.md', rb'(github\.io/vscode-fabric-supersat/)v\d+\.\d+(/tests[a-z0-9.-]*\.json)',
+          f'v{m[1]}.{m[2]}-beta.{m[3]}'.encode()) if m else None
+
 stamped = set()
 with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, 'w') as zout:
     for info in zin.infolist():
@@ -30,6 +38,8 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, 'w') as zout:
             if n != 1:
                 sys.exit(f'No version found in {info.filename}')
             stamped.add(info.filename)
+        elif BADGES and info.filename == BADGES[0]:
+            data = re.sub(BADGES[1], rb'\g<1>' + BADGES[2] + rb'\g<2>', data)
         zout.writestr(info, data)  # info keeps the entry's name, date and compression
 
 missing = STAMPS.keys() - stamped

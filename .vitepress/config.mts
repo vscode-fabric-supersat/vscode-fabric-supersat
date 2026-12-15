@@ -68,6 +68,15 @@ function siteLink(href: string, fromRepoPath: string): string {
   return (rel.startsWith('.') ? rel : './' + rel) + hash
 }
 
+// A test results badge (README.md's Test Results table) on the site: README.md's badges read their
+// minor's folder, vX.Y/ (its newest final release's results); a release's docs read the files its
+// build wrote in its own folder (a beta's, its beta's results: see scripts/docs-site.mjs). dev's
+// docs, which no release built, keep vX.Y/.
+const BADGE_DATA = new RegExp(`(url=${SITE.replace(/[.]/g, '\\.')})v\\d+\\.\\d+/(tests[a-z0-9.-]*\\.json)`)
+function badgeSrc(src: string): string {
+  return REF === 'dev' ? src : src.replace(BADGE_DATA, `$1${VERSION}/$2`)
+}
+
 // The page's repo file, from VitePress's file path: the rewritten one (user-guide/license.md) when
 // rendering a page, the source's (LICENSE.md, docs/user-guide/commands.md) when indexing it for search.
 function repoPathOf(envPath: string): string {
@@ -154,6 +163,8 @@ export default defineConfig({
           for (const child of token.children ?? []) {
             const href = child.type === 'link_open' ? child.attrGet('href') : null
             if (href) child.attrSet('href', siteLink(href, from))
+            const src = child.type === 'image' ? child.attrGet('src') : null
+            if (src) child.attrSet('src', badgeSrc(src))
           }
         }
       })

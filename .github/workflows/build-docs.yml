@@ -12,8 +12,9 @@ run-name: >-
 # - called by the Release workflow with a version tag: push vX.Y/ for a final release (and latest/
 #   if it's the newest), or vX.Y-beta.N/ for a beta (vX.Y.Z-beta.N);
 # - run by hand: push the version given (dev or a version tag), for example to rebuild one.
-# Every build also writes the test results badges' files, vX.Y/tests*.json (see scripts/docs-site.mjs):
-# from the Release workflow's counts, else kept as they are, else "pending".
+# A version's build also writes the test results badges' files in each folder it builds, from that
+# release's test-results-<version>.json on GitHub Releases (see scripts/docs-site.mjs). After uploading new
+# manually run results to a release (scripts/live-results.mjs), run this with its tag.
 
 on:
   pull_request:
@@ -26,6 +27,7 @@ on:
       - images/**
       - .vitepress/**
       - scripts/docs-site.mjs
+      - scripts/test-badges.mjs
       - package.json
       - package-lock.json
       - .github/workflows/build-docs.yml
@@ -40,6 +42,7 @@ on:
       - images/**
       - .vitepress/**
       - scripts/docs-site.mjs
+      - scripts/test-badges.mjs
       - package.json
       - package-lock.json
       - .github/workflows/build-docs.yml
@@ -49,10 +52,6 @@ on:
         description: 'Version tag to deploy, such as v0.1.0 or v0.1.0-beta.1'
         type: string
         required: true
-      tests-badges:
-        description: "The release's test results badges, shields.io endpoint badges' JSON by file name, for vX.Y/"
-        type: string
-        default: ''
   workflow_dispatch:
     inputs:
       version:
@@ -129,8 +128,6 @@ jobs:
           fi
 
       - name: Build ${{ env.VERSION }}
-        env:
-          TESTS_BADGES: ${{ inputs.tests-badges }}
         run: npm run docs:site -- build "$RUNNER_TEMP/site" "$VERSION"
 
       - name: Push to gh-pages
