@@ -14,7 +14,8 @@
 //     Adds the rows recorded for the tag (by default FABRIC_LIVE_RELEASE's, or the only one
 //     recorded) to that release's test-results-<version>.json on GitHub Releases, replacing any of the same
 //     suite, updates its release notes' test lines, and runs the Build Docs workflow for the tag,
-//     which makes its badges. Any release's results can be updated this way, at any time: a beta's
+//     which makes its badges, unless its docs folder has a newer release's docs (a later patch's
+//     or beta's: scripts/docs-versions.mjs), which keep theirs. Any release's results can be updated this way, at any time: a beta's
 //     after its final release too (its docs stay closed; the final release's own file is separate,
 //     so run them for it too to update it). Needs the GitHub CLI, signed in with write access.
 //
@@ -24,6 +25,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { newerDocs } from './docs-versions.mjs';
 import { MANUAL_SUITES, countFixtures, countLog, mergeRows, parseResults, releaseNotes, replaceNotes, resultsFile } from './test-badges.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -118,7 +120,22 @@ function gh(...args) {
   return execFileSync('gh', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 }
 
-function upload(tagArg) {
+/** The docs site's versions.json (see scripts/docs-site.mjs), or undefined before the first build. */
+async function siteVersions() {
+  const { repository } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const [, owner, name] = /github\.com\/([^/]+)\/([^/.]+)/.exec(repository.url);
+  const url = `https://${owner}.github.io/${name}/versions.json`;
+  const response = await fetch(url);
+  if (response.status === 404) {
+    return undefined;
+  }
+  if (!response.ok) {
+    throw new Error(`Downloading ${url}: ${response.status}`);
+  }
+  return response.json();
+}
+
+async function upload(tagArg) {
   const env = process.env[RELEASE_VARIABLE]?.trim();
   const recorded = fs.existsSync(RESULTS_DIR) ? fs.readdirSync(RESULTS_DIR).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)) : [];
   const tag = tagArg ?? (env && TAG.test(env) ? env : recorded.length === 1 ? recorded[0] : undefined);
@@ -146,9 +163,16 @@ function upload(tagArg) {
     const notes = path.join(dir, 'notes.md');
     fs.writeFileSync(notes, replaceNotes(gh('release', 'view', tag, '--json', 'body', '--jq', '.body'), releaseNotes(results)));
     gh('release', 'edit', tag, '--notes-file', notes);
-    gh('workflow', 'run', 'build-docs.yml', '-f', `version=${tag}`);
-    console.log(`Uploaded ${name} to ${tag} and updated its release notes:\n${releaseNotes(results)}\n` +
-      `Build Docs is running for ${tag}, to update its badges.`);
+    console.log(`Uploaded ${name} to ${tag} and updated its release notes:\n${releaseNotes(results)}`);
+    // Its docs folder may have a newer release's docs (a later patch's or beta's), which its
+    // build would replace (docs-site.mjs refuses it): then its badges stay as they are.
+    const newer = newerDocs(await siteVersions(), tag);
+    if (newer) {
+      console.log(`Build Docs not run: ${tag}'s docs folder has ${newer}'s docs, which keep their badges.`);
+    } else {
+      gh('workflow', 'run', 'build-docs.yml', '-f', `version=${tag}`);
+      console.log(`Build Docs is running for ${tag}, to update its badges.`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -159,7 +183,7 @@ async function main([command, ...rest]) {
     return run(rest[0], rest[1], rest.slice(2));
   }
   if (command === 'upload' && rest.length <= 1) {
-    upload(rest[0]);
+    await upload(rest[0]);
     return 0;
   }
   throw new Error('Usage: node scripts/live-results.mjs run <suite> <command> [args...]\n' +

@@ -12,12 +12,13 @@
 //   versions.json for the version dropdown:
 //                 { "latest": "v0.2" | null, "versions": ["v0.2", "v0.1"],
 //                   "betas": { "v0.3-beta.1": "v0.3.0-beta.1" },
-//                   "built": { "v0.3-beta.1": "v0.3.0-beta.1", "v0.2-beta.1": "v0.2.0-beta.1" } }
+//                   "built": { "v0.3-beta.1": "v0.3.0-beta.1", "v0.2": "v0.2.1", … } }
 //                 "betas" are the open ones, folder to tag: a final release of a beta's version (or a
 //                 newer one) closes it. A closed beta's folder stays, for links to it, and can be
 //                 rebuilt (for example for new test results) without opening it again. "built" is
-//                 each beta folder's last tag built, open or closed: a beta's build is refused when
-//                 its folder has a newer beta's docs.
+//                 each version folder's last tag built (a beta's open or closed, a minor's final
+//                 patch): a build is refused when its folder has a newer release's docs
+//                 (scripts/docs-versions.mjs), so an older patch never replaces a later one's.
 //   index.html    redirects to latest/; 404.html: latest/'s; .nojekyll: no Jekyll on GitHub Pages
 //   <folder>/tests*.json the test results badges' data (README.md's Test Results table: shields.io
 //                 endpoint badges, see scripts/test-badges.mjs). A version's build writes them in each
@@ -35,6 +36,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compareVersions, docsFolder, newerDocs } from './docs-versions.mjs';
 import { folderBadges, parseResults, resultsFile } from './test-badges.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,18 +66,6 @@ function byVersionDesc(a, b) {
   return bMajor - aMajor || bMinor - aMinor;
 }
 
-/** Compares version tags, vX.Y.Z or vX.Y.Z-beta.N; a beta comes before its version. */
-function compareVersions(a, b) {
-  const parse = v => {
-    const [, x, y, z, n] = /^v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(v);
-    return [x, y, z, n ?? Infinity].map(Number);
-  };
-  const pa = parse(a);
-  const pb = parse(b);
-  const i = pa.findIndex((p, j) => p !== pb[j]);
-  return i < 0 ? 0 : pa[i] - pb[i];
-}
-
 async function build(version) {
   const versionsFile = path.join(site, 'versions.json');
   const versions = fs.existsSync(versionsFile)
@@ -97,14 +87,16 @@ async function build(version) {
     if (!m) {
       throw new Error(`Not a version: ${version}. Give dev or a version tag such as v0.1.0 or v0.1.0-beta.1.`);
     }
+    // Its folder, unless a newer release's docs are there (a later beta's, or a later patch's).
+    const folder = docsFolder(version);
+    const newer = newerDocs(versions, version);
+    if (newer) {
+      throw new Error(`${folder}/ has the docs of a newer release, ${newer}: ${version} would replace them.`);
+    }
     if (m[4]) {
-      // A beta: vX.Y-beta.N/, unless a newer beta's docs are there. Built again once closed
-      // (its tag already built there, and no longer open), it stays closed.
-      const folder = `v${m[1]}.${m[2]}${m[4]}`;
-      const there = versions.built[folder] ?? versions.betas[folder];
-      if (there && compareVersions(version, there) < 0) {
-        throw new Error(`${folder}/ has the docs of a newer beta, ${there}: ${version} would replace them.`);
-      }
+      // A beta: vX.Y-beta.N/. Built again once closed (its tag already built there, and no longer
+      // open), it stays closed.
+      const there = versions.built[folder];
       if (!(there === version && !(folder in versions.betas))) {
         versions.betas[folder] = version;
         versions.betas = Object.fromEntries(Object.entries(versions.betas)
@@ -114,7 +106,7 @@ async function build(version) {
       builds.push([folder, version, version]);
     } else {
       // A final release: its minor's folder, and latest/ if it's the newest. Its betas are done.
-      const folder = `v${m[1]}.${m[2]}`;
+      versions.built[folder] = version;
       if (!versions.versions.includes(folder)) {
         versions.versions.push(folder);
       }

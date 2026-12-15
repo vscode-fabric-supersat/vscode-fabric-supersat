@@ -28,6 +28,7 @@ on:
       - .vitepress/**
       - scripts/docs-site.mjs
       - scripts/test-badges.mjs
+      - scripts/docs-versions.mjs
       - package.json
       - package-lock.json
       - .github/workflows/build-docs.yml
@@ -43,6 +44,7 @@ on:
       - .vitepress/**
       - scripts/docs-site.mjs
       - scripts/test-badges.mjs
+      - scripts/docs-versions.mjs
       - package.json
       - package-lock.json
       - .github/workflows/build-docs.yml

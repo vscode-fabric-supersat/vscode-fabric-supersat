@@ -6,6 +6,8 @@
 // (src/test/live/releaseDownload.ts). The compiled tests are copied into its folder and run
 // from there: VS Code gives each extension its own `vscode` API object, by the folder a module is
 // in, and the tests answer the extension's prompts by replacing functions on that object.
+// `pretest:live` empties out/test/live before compiling, so no test file the checkout no longer has
+// (tsc never deletes what it compiled before) is copied and run against the release.
 import { defineConfig } from '@vscode/test-cli';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';

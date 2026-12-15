@@ -1,7 +1,8 @@
-// `npm run test:scripts`: the release scripts' own logic (test-badges.mjs, live-results.mjs), with
+// `npm run test:scripts`: the release scripts' own logic (test-badges.mjs, live-results.mjs, docs-versions.mjs), with
 // Node's test runner: they're plain Node scripts, run by the workflows without a build.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { compareVersions, docsFolder, newerDocs } from './docs-versions.mjs';
 import { turnedOff, runRow } from './live-results.mjs';
 import {
   countFixtures, countLog, finalResults, folderBadges, mergeRows, parseResults, releaseNotes, releaseResults,
@@ -135,4 +136,21 @@ test("a manually run test's row: counts, VS Code's version from the suite title,
   assert.equal(runRow('live', 'Error: no workspace\n', { tag: 'v1.0.0', date: 'd', platform: 'linux', env: {} }), undefined);
   assert.deepEqual(turnedOff('live-portal', { FABRIC_LIVE_PORTAL_ONLY: 'A,B' }), ['other recipes']);
   assert.deepEqual(turnedOff('live', { FABRIC_LIVE_SAME_NAME: '0' }), ['same-name workspaces']);
+});
+
+test("docs folders: a release's docs never replace a later patch's or beta's", () => {
+  assert.equal(docsFolder('v0.1.4'), 'v0.1');
+  assert.equal(docsFolder('v0.1.4-beta.2'), 'v0.1-beta.2');
+  assert.equal(docsFolder('dev'), undefined);
+  const versions = { betas: { 'v0.2-beta.1': 'v0.2.0-beta.1' }, built: { 'v0.1': 'v0.1.5', 'v0.1-beta.1': 'v0.1.5-beta.1' } };
+  assert.equal(newerDocs(versions, 'v0.1.4'), 'v0.1.5');
+  assert.equal(newerDocs(versions, 'v0.1.5'), undefined); // rebuilt: same release
+  assert.equal(newerDocs(versions, 'v0.1.6'), undefined);
+  assert.equal(newerDocs(versions, 'v0.1.4-beta.1'), 'v0.1.5-beta.1');
+  assert.equal(newerDocs(versions, 'v0.1.5-beta.1'), undefined); // a closed beta, rebuilt
+  // A beta folder from before the "built" map: its open beta.
+  assert.equal(newerDocs(versions, 'v0.2.0-beta.1'), undefined);
+  assert.equal(newerDocs({ betas: { 'v0.2-beta.1': 'v0.2.1-beta.1' } }, 'v0.2.0-beta.1'), 'v0.2.1-beta.1');
+  assert.equal(newerDocs(undefined, 'v0.1.4'), undefined); // no site yet
+  assert.equal(compareVersions('v0.1.4-beta.3', 'v0.1.4') < 0, true);
 });

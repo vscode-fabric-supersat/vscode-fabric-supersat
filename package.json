@@ -622,7 +622,7 @@
     "compile-tests": "tsc -p . --outDir out",
     "pretest": "npm run compile-tests && npm run compile",
     "test": "vscode-test",
-    "pretest:live": "npm run compile-tests && npm run compile",
+    "pretest:live": "node -e \"require('fs').rmSync('out/test/live', { recursive: true, force: true })\" && npm run compile-tests && npm run compile",
     "test:live": "node scripts/live-results.mjs run live vscode-test --config .vscode-test-live.mjs",
     "pretest:live-update-fixtures": "npm run compile-tests",
     "test:live-update-fixtures": "node scripts/live-results.mjs run live-fixtures node out/test/live/fixtures/update.js",
