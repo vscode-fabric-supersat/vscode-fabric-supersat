@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.1.5]
+
 ## [0.1.4]
 
 - Build: **Live tests of released .vsix**: beta or final released `.vsix` from GitHub Releases tested against live Fabric workspaces #16.
