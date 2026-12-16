@@ -17,12 +17,14 @@
 //     which makes its badges, unless its docs folder has a newer release's docs (a later patch's
 //     or beta's: scripts/docs-versions.mjs), which keep theirs. Any release's results can be
 //     updated this way, at any time. A beta's whose final release is out and was made from it
-//     update the final's too: its file is made again from the beta's (finalResults), so the rows
-//     read the final's tag, and its notes and badges follow.
+//     go to the final's file too, reading the final's tag (finalResults), and its notes and
+//     badges follow; rows uploaded to the final itself (FABRIC_LIVE_RELEASE=latest) stay unless
+//     the same suite is uploaded.
 //   node scripts/live-results.mjs final <final tag> <beta tag>
 //     Makes a final release's results file again from its beta's, as the Release workflow does,
-//     and uploads it in the same way: for a final made before its file named its beta (v0.1.4).
-//     The two must be the same version, tagged on the same commit.
+//     replacing it whole (rows uploaded to the final itself too), and uploads it in the same way:
+//     a repair, for a final made before its file named its beta (v0.1.4). The two must be the
+//     same version, tagged on the same commit.
 //
 // Both upload commands need the GitHub CLI, signed in with write access.
 //
@@ -167,7 +169,8 @@ async function upload(tagArg) {
     }
     const made = download(final, dir);
     if (made.beta === tag) {
-      await publish(finalResults(final, results), dir);
+      // Only the rows uploaded now: the final's file may have its own (run against the final).
+      await publish({ ...made, rows: mergeRows(made.rows, finalResults(final, { tag, rows }).rows) }, dir);
     } else {
       console.log(`${final} isn't updated: its results are ${made.beta ? `${made.beta}'s` : "from before a final's results named its beta"}.`);
     }

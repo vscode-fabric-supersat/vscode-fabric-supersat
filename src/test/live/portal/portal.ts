@@ -59,7 +59,10 @@ const SELECTORS = {
     /** The frame of the new environment's name dialog. */
     environmentDialogFrame: '/sparkenvironments/create/',
     environmentName: 'Name',
-    /** A new item dialog's error when the name's item is still being deleted (then Create is disabled). */
+    /**
+     * A new item dialog's error when the name's item is still being deleted (then Create is
+     * disabled). The environment dialog's says the same when one of that name exists.
+     */
     nameBeingDeleted: /is currently being deleted/,
   },
   editor: {
@@ -137,9 +140,10 @@ export class FabricPortal {
       ...(fs.existsSync(options.stateFile) ? { storageState: options.stateFile } : {}),
     });
     const page = await context.newPage();
-    // Before every action (in the page or a frame) Playwright closes a callout shown over it.
+    // Before every action (in the page or a frame) Playwright closes a callout shown over it,
+    // one at a time (it runs again while one is still shown).
     await page.addLocatorHandler(page.locator(SELECTORS.tutorial), async (popup) => {
-      await popup.getByRole('button', { name: SELECTORS.tutorialClose, exact: true }).click();
+      await popup.getByRole('button', { name: SELECTORS.tutorialClose, exact: true }).first().click();
     });
     const portal = new FabricPortal(context, page, options);
     try {
@@ -334,9 +338,9 @@ export class FabricPortal {
         return id;
       }
       if (Date.now() >= deadline) {
-        throw new Error(`Fabric still holds the name "${name}" for an item being deleted, after ${NAME_FREE_TIMEOUT_MS / 60_000} minutes`);
+        throw new Error(`the name "${name}" was still taken after ${NAME_FREE_TIMEOUT_MS / 60_000} minutes: by an item being deleted, or one that exists`);
       }
-      this.log(`  The name "${name}" is still taken by an item being deleted: trying again in ${NAME_RETRY_MS / 1000} s.`);
+      this.log(`  The name "${name}" is still taken (by an item being deleted): trying again in ${NAME_RETRY_MS / 1000} s.`);
       await sleep(NAME_RETRY_MS);
     }
   }
