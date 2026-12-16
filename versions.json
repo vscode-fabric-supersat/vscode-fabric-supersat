@@ -3,6 +3,10 @@
   "versions": [
     "v0.1"
   ],
-  "betas": {},
-  "built": {}
+  "betas": {
+    "v0.1-beta.1": "v0.1.4-beta.1"
+  },
+  "built": {
+    "v0.1-beta.1": "v0.1.4-beta.1"
+  }
 }
