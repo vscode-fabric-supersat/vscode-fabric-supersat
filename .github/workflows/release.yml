@@ -19,7 +19,8 @@ run-name: ${{ github.event_name == 'push' && format('Release {0}', github.ref_na
 # Each release has its test results, test-results-<version>.json (scripts/test-badges.mjs), as an asset: a
 # beta's from that Build VSIX run's test counts, with the previous release's manually run results (the
 # live tests, the fixture updates) carried over; a final release's is its beta's (the same .vsix),
-# including any manually run results uploaded for the beta since (scripts/live-results.mjs). They go in
+# including any manually run results uploaded for the beta since (scripts/live-results.mjs), with those
+# run against the beta naming the final; later uploads to the beta reach it too. They go in
 # the release notes, and its docs build makes the test results badges from them.
 
 on:

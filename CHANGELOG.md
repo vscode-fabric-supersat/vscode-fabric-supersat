@@ -2,6 +2,9 @@
 
 ## [0.1.5]
 
+- Build: **Live Fabric portal fixture updates** for #16.
+- Build: **A final release's test results read its own version**: live and fixture results run against its beta name the final in its notes and badges, and results uploaded to the beta later reach the final too #16.
+
 ## [0.1.4]
 
 - Build: **Live tests of released .vsix**: beta or final released `.vsix` from GitHub Releases tested against live Fabric workspaces #16.

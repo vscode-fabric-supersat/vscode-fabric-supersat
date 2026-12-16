@@ -14,9 +14,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { chromium, type BrowserContext, type Frame, type Locator, type Page } from 'playwright';
 import { type Cell, type Language } from '../fixtures/recipes';
-import { waitFor } from '../waitFor';
+import { sleep, waitFor } from '../waitFor';
 
 const PORTAL = 'https://app.fabric.microsoft.com';
+/**
+ * How long a deleted item's name may stay taken: Fabric frees it "in the upcoming minutes"
+ * (its API's ItemDisplayNameNotAvailableYet; 21 s to over a minute seen, 2026-12-16).
+ */
+const NAME_FREE_TIMEOUT_MS = 5 * 60_000;
+const NAME_RETRY_MS = 15_000;
 
 /** Every selector, by page. Change these when the portal changes. */
 const SELECTORS = {
@@ -33,6 +39,13 @@ const SELECTORS = {
     /** The portal's dialog when the saved sign-in no longer does for a request (e.g. creating an item). */
     verifyIdentity: 'You need to verify your identity',
   },
+  /**
+   * The portal's teaching callouts (e.g. "A fresh start for each browser tab", 2026-12-16): a
+   * pop-up over the ribbon, shown on an item's tab when it opens, which takes the clicks meant
+   * for the buttons under it. Closed whenever one is shown (`FabricPortal.open`).
+   */
+  tutorial: '[data-testid=tutorial-popup]',
+  tutorialClose: 'Close',
   /** Each open item has a tab in the bar at the top, with a close button. */
   itemTab: 'trident-horizontal-navbar-item',
   itemTabClose: 'Close',
@@ -46,6 +59,8 @@ const SELECTORS = {
     /** The frame of the new environment's name dialog. */
     environmentDialogFrame: '/sparkenvironments/create/',
     environmentName: 'Name',
+    /** A new item dialog's error when the name's item is still being deleted (then Create is disabled). */
+    nameBeingDeleted: /is currently being deleted/,
   },
   editor: {
     /** The notebook editor's frame has this button. */
@@ -121,7 +136,12 @@ export class FabricPortal {
       viewport: { width: 1600, height: 1000 },
       ...(fs.existsSync(options.stateFile) ? { storageState: options.stateFile } : {}),
     });
-    const portal = new FabricPortal(context, await context.newPage(), options);
+    const page = await context.newPage();
+    // Before every action (in the page or a frame) Playwright closes a callout shown over it.
+    await page.addLocatorHandler(page.locator(SELECTORS.tutorial), async (popup) => {
+      await popup.getByRole('button', { name: SELECTORS.tutorialClose, exact: true }).click();
+    });
+    const portal = new FabricPortal(context, page, options);
     try {
       await portal.signIn();
     } catch (err) {
@@ -289,20 +309,51 @@ export class FabricPortal {
   }
 
   /**
+   * Opens a new item's name dialog (`open`), types `name` and clicks Create; returns the new
+   * item's ID, from the page's address (`created`). A name whose item was just deleted (a
+   * recipe made again) stays taken for a while: the dialog then says it is being deleted and
+   * disables Create for good (retyping the name doesn't help, seen 2026-12-16), so the dialog
+   * is opened again every 15 s until Fabric has freed the name, for up to 5 minutes.
+   */
+  private async createNamed(name: string, created: RegExp, open: () => Promise<{ dialog: Frame | Page; nameBox: Locator }>): Promise<string> {
+    const deadline = Date.now() + NAME_FREE_TIMEOUT_MS;
+    for (;;) {
+      const { dialog, nameBox } = await open();
+      await nameBox.fill(name);
+      await waitFor(async () => (await nameBox.inputValue()) === name, { what: `the name "${name}" in the dialog`, timeoutMs: 10_000 });
+      // The notebook dialog checks the name as it's typed, the environment one on Create.
+      const create = dialog.getByRole('button', { name: SELECTORS.workspace.create, exact: true });
+      const taken = dialog.getByText(SELECTORS.workspace.nameBeingDeleted);
+      const isTaken = () => taken.isVisible().catch(() => false);
+      let id = await waitFor(async () => ((await isTaken()) ? 'taken' : (await create.isEnabled().catch(() => false)) && 'ready'), { what: 'the Create button', timeoutMs: 30_000, intervalMs: 500 });
+      if (id === 'ready') {
+        await create.click();
+        id = await waitFor(async () => created.exec(this.page.url())?.[1] ?? ((await isTaken()) && 'taken'), { what: 'the new item', timeoutMs: 90_000, intervalMs: 500 });
+      }
+      if (id !== 'taken') {
+        return id;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Fabric still holds the name "${name}" for an item being deleted, after ${NAME_FREE_TIMEOUT_MS / 60_000} minutes`);
+      }
+      this.log(`  The name "${name}" is still taken by an item being deleted: trying again in ${NAME_RETRY_MS / 1000} s.`);
+      await sleep(NAME_RETRY_MS);
+    }
+  }
+
+  /**
    * Creates a notebook (PySpark) in the portal's New item panel, and leaves it open in the
    * editor, with Fabric's first cell. Returns its ID.
    */
   async createNotebook(workspaceId: string, name: string): Promise<string> {
     return this.action(`create notebook ${name}`, async () => {
-      await this.newItem(workspaceId, 'Notebook');
-      // The dialog fills in a default name once it has loaded: wait for it, so it doesn't replace ours.
-      const nameBox = this.page.getByRole('textbox', { name: SELECTORS.workspace.notebookName });
-      await waitFor(async () => (await nameBox.inputValue()) !== '', { what: 'the notebook name dialog', timeoutMs: 60_000, intervalMs: 500 });
-      await nameBox.fill(name);
-      await waitFor(async () => (await nameBox.inputValue()) === name, { what: `the name "${name}" in the dialog`, timeoutMs: 10_000 });
-      await this.page.getByRole('button', { name: SELECTORS.workspace.create, exact: true }).click();
-      await this.page.waitForURL(/\/synapsenotebooks\/[0-9a-f-]{36}/, { timeout: 90_000 });
-      const id = /\/synapsenotebooks\/([0-9a-f-]{36})/.exec(this.page.url())![1];
+      const id = await this.createNamed(name, /\/synapsenotebooks\/([0-9a-f-]{36})/, async () => {
+        await this.newItem(workspaceId, 'Notebook');
+        // The dialog fills in a default name once it has loaded: wait for it, so it doesn't replace ours.
+        const nameBox = this.page.getByRole('textbox', { name: SELECTORS.workspace.notebookName });
+        await waitFor(async () => (await nameBox.inputValue()) !== '', { what: 'the notebook name dialog', timeoutMs: 60_000, intervalMs: 500 });
+        return { dialog: this.page, nameBox };
+      });
       const editor = await this.editor();
       await editor.locator(SELECTORS.editor.cellText).first().waitFor({ timeout: 60_000 });
       return id;
@@ -552,20 +603,17 @@ export class FabricPortal {
 
   /** Creates an environment in the portal's New item panel. Returns its ID. */
   async createEnvironment(workspaceId: string, name: string): Promise<string> {
-    return this.action(`create environment ${name}`, async () => {
-      await this.newItem(workspaceId, 'Environment');
-      const dialog = await waitFor(() => this.page.frames().find((f) => f.url().includes(SELECTORS.workspace.environmentDialogFrame)), {
-        what: 'the new environment dialog',
-        timeoutMs: 60_000,
-        intervalMs: 500,
-      });
-      const nameBox = dialog.getByLabel(SELECTORS.workspace.environmentName);
-      await nameBox.fill(name);
-      await waitFor(async () => (await nameBox.inputValue()) === name, { what: `the name "${name}" in the dialog`, timeoutMs: 10_000 });
-      await dialog.getByRole('button', { name: SELECTORS.workspace.create, exact: true }).click();
-      await this.page.waitForURL(/\/sparkenvironments\/[0-9a-f-]{36}/, { timeout: 90_000 });
-      return /\/sparkenvironments\/([0-9a-f-]{36})/.exec(this.page.url())![1];
-    });
+    return this.action(`create environment ${name}`, () =>
+      this.createNamed(name, /\/sparkenvironments\/([0-9a-f-]{36})/, async () => {
+        await this.newItem(workspaceId, 'Environment');
+        const dialog = await waitFor(() => this.page.frames().find((f) => f.url().includes(SELECTORS.workspace.environmentDialogFrame)), {
+          what: 'the new environment dialog',
+          timeoutMs: 60_000,
+          intervalMs: 500,
+        });
+        return { dialog, nameBox: dialog.getByLabel(SELECTORS.workspace.environmentName) };
+      }),
+    );
   }
 
   /** Closes every open item's tab (ending a notebook's session), and opens the workspace list. */

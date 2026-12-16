@@ -12,7 +12,7 @@
 //
 // The portal saves changes by itself, so the runner waits for each sample in Fabric's exports:
 // until its `.ipynb` has the recipe's cells, attachments and (after a run) every code cell's
-// output, then until two exports in a row are the same. A cell whose text is wrong in two
+// output (each run finished), then until two exports in a row are the same. A cell whose text is wrong in two
 // exports in a row (a key typed into the wrong cell) fails at once, rather than after the
 // wait. A recipe that fails in the portal is made again, once, from the start.
 import * as fs from 'node:fs';
@@ -78,7 +78,12 @@ function expected(recipe: NotebookRecipe, made: Made): Expected {
 /** What the export still lacks of `want` (empty when it has everything), and whether a cell has the wrong text (with every cell there). */
 function missing(ipynb: string, want: Expected): { lacks: string[]; wrongText: boolean } {
   const notebook = JSON.parse(ipynb) as {
-    cells: { cell_type: string; source: string[] | string; execution_count?: number | null; outputs?: { output_type?: string; ename?: string; evalue?: string }[] }[];
+    cells: {
+      cell_type: string;
+      source: string[] | string;
+      execution_count?: number | null;
+      outputs?: { output_type?: string; ename?: string; evalue?: string; data?: Record<string, unknown> }[];
+    }[];
   };
   // A run that failed won't get better by waiting (e.g. the capacity refusing another session).
   const error = notebook.cells.flatMap((c) => c.outputs ?? []).find((o) => o.output_type === 'error');
@@ -97,8 +102,20 @@ function missing(ipynb: string, want: Expected): { lacks: string[]; wrongText: b
         wrongText ||= (got.cell_type === 'markdown') === cell.markdown;
         lacks.push(`cell ${i + 1}: ${cell.markdown ? 'markdown' : 'code'} ${JSON.stringify(cell.source ?? '(welcome)')} (it has ${got.cell_type} ${JSON.stringify(source)})`);
       }
-      if (want.ran && got.cell_type === 'code' && (got.execution_count === null || got.execution_count === undefined)) {
-        lacks.push(`cell ${i + 1}'s run`);
+      if (want.ran && got.cell_type === 'code') {
+        // Each run's statement-meta output says how far it got: the portal saves the run's count
+        // and a "session_starting" one before the run ends (seen 2026-12-16).
+        const states = (got.outputs ?? []).flatMap((o) =>
+          Object.entries(o.data ?? {})
+            .filter(([type]) => type.endsWith('statement-meta+json'))
+            .map(([, meta]) => (meta as { normalized_state?: string }).normalized_state),
+        );
+        const unfinished = states.find((state) => state !== 'finished');
+        if (got.execution_count === null || got.execution_count === undefined || !states.length) {
+          lacks.push(`cell ${i + 1}'s run`);
+        } else if (unfinished !== undefined) {
+          lacks.push(`cell ${i + 1}'s run to finish (it is ${unfinished})`);
+        }
       }
     });
   }
@@ -232,7 +249,8 @@ async function capturePortal(portal: FabricPortal, fabric: LiveFabric, recipe: R
 
 /**
  * `capturePortal`, made again once from the start if it fails (the portal's typing and
- * sessions fail now and then): what the failed attempt made is deleted first, so its name is free.
+ * sessions fail now and then): what the failed attempt made is deleted first, and the portal
+ * waits for Fabric to free its name (`createNamed` in portal.ts).
  */
 async function captureWithRetry(portal: FabricPortal, fabric: LiveFabric, recipe: Recipe, made: Made, workspaces: LiveWorkspaces): ReturnType<typeof capturePortal> {
   try {

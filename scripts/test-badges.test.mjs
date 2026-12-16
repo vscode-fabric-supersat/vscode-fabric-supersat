@@ -59,11 +59,22 @@ test("a beta's results: its CI rows, and only the previous release's manually ru
   assert.throws(() => releaseResults('v0.1.4-beta.2', [ci[2]]), /No desktop/);
 });
 
-test("a final release's results are its beta's, with its own tag", () => {
-  const beta = releaseResults('v0.1.4-beta.1', ci, { schemaVersion: 1, tag: 'x', rows: [live] });
+test("a final release's results are its beta's, with its own tag, and the beta's own runs read it", () => {
+  const older = { ...fixtures, tested: 'v0.1.3', date: '2026-12-14' };
+  const made = releaseResults('v0.1.4-beta.1', ci, { schemaVersion: 1, tag: 'v0.1.3', rows: [older] });
+  const beta = { ...made, rows: mergeRows(made.rows, [live]) };
   const final = finalResults('v0.1.4', beta);
   assert.equal(final.tag, 'v0.1.4');
-  assert.deepEqual(final.rows, beta.rows);
+  assert.equal(final.beta, 'v0.1.4-beta.1');
+  assert.equal(final.rows.length, beta.rows.length);
+  // Run against the beta: the final's (the same .vsix). Carried over from v0.1.3: still v0.1.3's.
+  assert.deepEqual(final.rows.find(r => r.suite === 'live'), { ...live, tested: 'v0.1.4' });
+  assert.deepEqual(final.rows.find(r => r.suite === 'live-fixtures'), older);
+  assert.deepEqual(final.rows.filter(r => !r.date), beta.rows.filter(r => !r.date));
+  assert.equal(beta.rows.find(r => r.suite === 'live').tested, 'v0.1.4-beta.1', "the beta's file is left as it is");
+  assert.match(releaseNotes(final), /desktop 46 passing \(VS Code 1\.150\.0; v0\.1\.4, 2026-12-16\)/);
+  assert.match(releaseNotes(final), /fixtures 26 captured \(v0\.1\.3, 2026-12-14\)/);
+  assert.equal(folderBadges(final, [], 'v0.1')['tests-live-linux-stable.json'].label, 'v0.1.4');
 });
 
 test('merging replaces rows of the same name', () => {

@@ -16,7 +16,8 @@
 // file with a newer one is refused. A manually run row (it has a date) names the release it was run
 // against (tested) and when: a beta's file carries over the previous release's manually run rows, until
 // they're run again for it, so each release shows the newest manually run results with their version
-// and date. A final release's file is its beta's (the same .vsix), with the final's tag.
+// and date. A final release's file is its beta's (the same .vsix), with the final's tag, the beta's
+// tag in "beta", and the rows run against that beta reading the final's tag (finalResults).
 //
 // The docs build (scripts/docs-site.mjs) writes each docs folder's badges from its own release's
 // file: shields.io endpoint badges, one tests-<row>.json per row, named <suite>-<os>[-<channel>]
@@ -174,9 +175,14 @@ export function releaseResults(tag, ciRows, previous) {
   };
 }
 
-/** A final release's results: its beta's, as the same .vsix. */
+/**
+ * A final release's results: its beta's, as the same .vsix. The manually run rows run against
+ * that beta are the final's results too, so they read the final's tag; those carried over from
+ * an older release keep theirs (another build). `beta` names the beta, for later uploads to it.
+ */
 export function finalResults(tag, beta) {
-  return { ...beta, schemaVersion: RESULTS_SCHEMA, tag };
+  const rows = beta.rows.map(row => (isManual(row) && row.tested === beta.tag ? { ...row, tested: tag } : row));
+  return { schemaVersion: RESULTS_SCHEMA, tag, beta: beta.tag, rows };
 }
 
 /** What a manually run row adds after its counts: VS Code's version and what was turned off. */
