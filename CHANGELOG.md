@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.2.0]
+
 ## [0.1.6]
 
 - Fix: **Live test uploads to a beta** after its final release no longer replace results uploaded to the final itself; the portal runner closes two Fabric callouts shown at once, and says when a name is taken by an item that exists #16.
