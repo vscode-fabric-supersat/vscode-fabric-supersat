@@ -12,7 +12,7 @@ const SPARK_SETTINGS_RECIPE = RECIPES.find((r) => r.name === 'ENVIRONMENT_API_SP
 import { FabricApiError, FabricClient } from '../../fabric/client';
 import { deleteItems, explainEnvironmentRefusal } from '../../items/delete';
 import { isWarning } from '../../util/errorFix';
-import { ITEM_KINDS } from '../../items/kinds';
+import { KINDS_BY_RANK, ITEM_KINDS, kindOfType } from '../../items/kinds';
 import { confirmDeleteAll, deleteInWorkspaceOnly } from '../../features/notebooks';
 import { workspaceLabel } from '../../workspace/service';
 import { compareContent, compareItemProperties } from '../../workspace/metadata';
@@ -58,8 +58,18 @@ suite('Items: kinds, comparing and environment content', () => {
       [
         ['notebook', 'Notebook', 'notebooks', 'Notebooks', 'notebooks'],
         ['environment', 'Environment', 'environments', 'Environments', 'environments'],
+        ['dataflow', 'Dataflow', 'dataflows', 'Dataflows', 'dataflows'],
       ],
     );
+  });
+
+  test('kinds by rank: environments (which notebooks refer to) first; a Fabric type gives its kind', () => {
+    assert.deepStrictEqual(KINDS_BY_RANK.map((k) => k.kind), ['environment', 'notebook', 'dataflow']);
+    assert.deepStrictEqual(Object.values(ITEM_KINDS).map((k) => k.cacheDir), ['notebooks-cache', 'environments-cache', 'dataflows-cache']);
+    assert.strictEqual(kindOfType('Dataflow'), 'dataflow');
+    assert.strictEqual(kindOfType('Environment'), 'environment');
+    assert.strictEqual(kindOfType('Notebook'), 'notebook');
+    assert.strictEqual(kindOfType('Lakehouse'), undefined);
   });
 
   test('compareContent: not fetched, not supported, only in Fabric, same or different', () => {
@@ -141,7 +151,7 @@ suite('Items: sync state, local environments and deleting', () => {
     const listener = onDidRecordSync((e) => events.push(e));
     try {
       await recordSync(root, 'Sales', 'Load', 'print(1)\r\n', 'download', 'n1');
-      assert.deepStrictEqual(Object.keys(JSON.parse(syncStateText()!)), ['notebooks'], 'no environments key until there are some');
+      assert.deepStrictEqual(Object.keys(JSON.parse(syncStateText()!)), ['notebooks', 'environments', 'dataflows'], 'every kind\'s key');
       await recordItemSync(root, 'Sales', 'environment', 'Load', 'hash-1', 'upload', 'e1');
       const state = await readSyncState(root, 'Sales');
       assert.deepStrictEqual(Object.keys(state.notebooks), ['Load']);

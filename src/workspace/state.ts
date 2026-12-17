@@ -6,7 +6,7 @@
  * - `<Workspace Name>.md` / `<Workspace Name>.json`: "Refresh Workspace Information" (see `metadata.ts`).
  * - `notebooks-cache/<Notebook Name>/`: each notebook as last fetched from Fabric (see
  *   `notebookCache.ts`), for "Compare All Notebooks with Workspace".
- * - `sync-state.json`: for each item, by kind (`notebooks`, `environments`), a hash of its
+ * - `sync-state.json`: for each item, by kind (its `stateKey`: `notebooks`, `environments`), a hash of its
  *   content last downloaded from or uploaded to this workspace, or found the same as
  *   Fabric's by "Refresh Workspace Information" or "Compare Notebook with Workspace", so
  *   "Upload All" can offer to upload only items changed locally since. Changes made in
@@ -15,7 +15,7 @@
  * These are outputs and bookkeeping only: no command acts on an ID read from them.
  */
 import * as vscode from 'vscode';
-import { ITEM_KINDS, type ItemKind, type ItemKindInfo } from '../items/kinds';
+import { ITEM_KINDS, type ItemKind, type ItemStateKey, KINDS_BY_RANK, KINDS_LISTED } from '../items/kinds';
 import { safeFolderName } from '../util/folderNames';
 import { assertSafeWritePath, ensureLocalStateDir, localStateDir } from '../util/localState';
 import { hashText } from '../util/hash';
@@ -110,7 +110,12 @@ export interface ItemSyncState {
 }
 
 /** A workspace's sync state: each kind of item, by local name. */
-export type SyncState = Record<ItemKindInfo['stateKey'], Record<string, ItemSyncState>>;
+export type SyncState = Record<ItemStateKey, Record<string, ItemSyncState>>;
+
+/** An empty sync state: no item of any kind synced. */
+function emptySyncState(): SyncState {
+  return Object.fromEntries(KINDS_BY_RANK.map((k) => [k.stateKey, {}])) as SyncState;
+}
 
 /** SHA-256 of a text, in hex (Web Crypto, so it works on desktop and web). */
 export { hashText } from '../util/hash';
@@ -121,9 +126,13 @@ export async function readSyncState(root: vscode.Uri, workspaceName: string): Pr
     const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(workspaceStateDir(root, workspaceName), SYNC_STATE_FILE));
     const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<SyncState>;
     const items = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, ItemSyncState>) : {});
-    return { notebooks: items(parsed.notebooks), environments: items(parsed.environments) };
+    const state = emptySyncState();
+    for (const { stateKey } of KINDS_BY_RANK) {
+      state[stateKey] = items(parsed[stateKey]);
+    }
+    return state;
   } catch {
-    return { notebooks: {}, environments: {} };
+    return emptySyncState();
   }
 }
 
@@ -222,8 +231,8 @@ export async function forgetItemSync(root: vscode.Uri, workspaceName: string, ki
 function updateSyncState(root: vscode.Uri, workspaceName: string, change: JsonFileChange<SyncState>): Promise<void> {
   return updateWorkspaceJsonFile(root, workspaceName, SYNC_STATE_FILE, () => readSyncState(root, workspaceName), change, (state) => {
     const sorted = (items: Record<string, ItemSyncState>) => Object.fromEntries(Object.entries(items).sort(([a], [b]) => a.localeCompare(b)));
-    // Environments only once there are some, so the file stays as it was for notebook-only projects.
-    const content = { notebooks: sorted(state.notebooks), ...(Object.keys(state.environments).length ? { environments: sorted(state.environments) } : {}) };
+    // Every kind's key, in the order kinds are listed.
+    const content = Object.fromEntries(KINDS_LISTED.map((k) => [k.stateKey, sorted(state[k.stateKey])]));
     return `${JSON.stringify(content, undefined, 2)}\n`;
   });
 }

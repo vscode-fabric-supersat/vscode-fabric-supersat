@@ -12,7 +12,7 @@ import { ItemsCache, type ListsWorkspaceItems } from '../../items/itemsCache';
 import { readEnvironment, setEnvironment } from '../../notebooks/environment';
 import { notebookFiles, writeReferenceNames } from '../../notebooks/files';
 import { readLakehouses } from '../../notebooks/lakehouses';
-import type { NotebookSettings } from '../../notebooks/notebookSettings';
+import type { ItemSettings } from '../../items/itemSettings';
 import { FABRIC_CICD_EXAMPLE_PY } from './fixtures/fabricSamples';
 import { MemFs } from './memFs';
 
@@ -165,7 +165,7 @@ suite('Notebook names: saving <Name>.yaml and changes on disk', () => {
     fabric = new FakeFabric();
     services = {
       cache: new ItemsCache({ fabric, silent: fabric, root: () => root, isTrusted: () => true }),
-      notebookSettings: { createFile: async () => undefined } as unknown as NotebookSettings,
+      itemSettings: { createFile: async () => undefined } as unknown as ItemSettings,
       ownWorkspaceId: () => DEV,
     };
     shown = [];

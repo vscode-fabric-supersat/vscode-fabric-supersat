@@ -9,7 +9,7 @@ import { type NamesWatcher, watchNotebookNames } from '../../features/notebookNa
 import { DELETE, DELETE_ALL, KEEP, setEmptiedFilesNotify } from '../../items/emptiedFiles';
 import type { ItemsCache } from '../../items/itemsCache';
 import { NEW_PROPERTIES_FILE, notebookFiles, setItemProperty, writeItemYaml, writeReferenceNames } from '../../notebooks/files';
-import type { NotebookSettings } from '../../notebooks/notebookSettings';
+import type { ItemSettings } from '../../items/itemSettings';
 import { runAsCommand } from '../../util/commands';
 import { hasOwnComments, isEmptyYaml } from '../../util/yamlFile';
 import { FABRIC_CICD_HELLO_WORLD_PY } from './fixtures/fabricSamples';
@@ -150,7 +150,7 @@ suite('Emptied <Name>.yaml: deleted, or asked about', () => {
     const watcher: NamesWatcher = watchNotebookNames(
       {
         cache: { workspaces: async () => [], findById: async () => undefined } as unknown as ItemsCache,
-        notebookSettings: {} as NotebookSettings,
+        itemSettings: {} as ItemSettings,
         ownWorkspaceId: () => undefined,
       },
       { root: () => root, notify: () => undefined, watch: () => ({ onDidChange: () => ({ dispose() {} }), onDidCreate: () => ({ dispose() {} }), onDidDelete: () => ({ dispose() {} }), dispose() {} }) },

@@ -61,7 +61,7 @@ import {
   updateCachedNotebook,
   writeNotebookCache,
 } from '../workspace/notebookCache';
-import type { NotebookSettings } from '../notebooks/notebookSettings';
+import type { ItemSettings } from '../items/itemSettings';
 import type { ItemsCache } from '../items/itemsCache';
 import { type ResolvedWorkspace, type WorkspaceService, workspaceLabel } from '../workspace/service';
 import {
@@ -77,6 +77,11 @@ import { registerCommand } from '../util/commands';
 import { localEnvironments } from '../environments/files';
 import { recordEnvironmentComparison } from '../environments/compare';
 import { writeEnvironmentCache } from '../workspace/environmentCache';
+import { DATAFLOW_PARTS } from '../dataflows/definition';
+import { DATAFLOW_CACHE, DATAFLOW_KIND } from '../dataflows/transfer';
+import { recordPartsComparison } from '../items/parts/compare';
+import { dataflowReferenceMapper, dataflowUploadTransform } from './dataflowReferences';
+import { localPartsItems } from '../items/parts/files';
 import { referenceComparer } from './notebooks';
 
 /** Read-only scheme for notebooks as they are in Fabric (the left side of the compare commands' diffs). */
@@ -89,7 +94,8 @@ const DIAGNOSTICS_DIR = 'diagnostics';
  * - "Refresh Workspace Information": everything readable about the workspace, saved as
  *   `.fabric-supersat/workspaces/<Workspace Name>/<Workspace Name>.md` and `.json`; with
  *   notebook details, also the notebook cache and the sync state of notebooks found the same;
- *   with environment details, the same for environments (the environment cache).
+ *   with environment details, the same for environments (the environment cache); with dataflow
+ *   details, for dataflows (the dataflow cache).
  * - "Test Notebook Formats": checks the format conversions against every notebook as
  *   Fabric exports it; report in `.fabric-supersat/diagnostics/format-test.md`.
  * - "Compare All Notebooks with Workspace": which notebooks differ between `src/Notebooks`
@@ -98,23 +104,23 @@ const DIAGNOSTICS_DIR = 'diagnostics';
  */
 export const workspaceTools: Feature = {
   name: 'workspaceTools',
-  activate(context, { auth, fabric, workspace: selected, notebookSettings, items }) {
+  activate(context, { auth, fabric, workspace: selected, itemSettings, items }) {
     const remoteDocs = remoteDocuments;
-    const refresh = (options?: RefreshOptions) => refreshInformation(auth, fabric, selected, items, notebookSettings, options);
+    const refresh = (options?: RefreshOptions) => refreshInformation(auth, fabric, selected, items, itemSettings, options);
     context.subscriptions.push(
       vscode.workspace.registerTextDocumentContentProvider(REMOTE_SCHEME, remoteDocs),
       registerCommand(Commands.refreshWorkspaceInformation, 'Refresh Workspace Information', () =>
         run('Refresh Workspace Information', () => refresh()),
       ),
       registerCommand(Commands.testNotebookFormats, 'Test Notebook Formats', () =>
-        run('Test Notebook Formats', () => testFormats(fabric, selected, notebookSettings)),
+        run('Test Notebook Formats', () => testFormats(fabric, selected, itemSettings)),
       ),
       registerCommand(Commands.compareAllNotebooksWithWorkspace, 'Compare All Notebooks with Workspace', () =>
-        run('Compare All Notebooks with Workspace', () => compareAll(selected, items, notebookSettings, remoteDocs, refresh)),
+        run('Compare All Notebooks with Workspace', () => compareAll(selected, items, itemSettings, remoteDocs, refresh)),
       ),
       registerCommand(Commands.compareNotebookWithWorkspace, 'Compare Notebook with Workspace', (arg?: unknown) =>
         run('Compare Notebook with Workspace', () =>
-          compareOne(fabric, selected, items, notebookSettings, remoteDocs, arg instanceof vscode.Uri ? arg : activeUri()),
+          compareOne(fabric, selected, items, itemSettings, remoteDocs, arg instanceof vscode.Uri ? arg : activeUri()),
         ),
       ),
     );
@@ -146,12 +152,12 @@ export function localNotebooks(root: vscode.Uri): Promise<LocalNotebooks> {
  */
 export async function comparerFor(
   cache: ItemsCache,
-  notebookSettings: NotebookSettings,
+  itemSettings: ItemSettings,
   workspace: ResolvedWorkspace,
   refreshed?: Promise<boolean>,
 ): Promise<ReferenceComparer | undefined> {
   try {
-    return referenceComparer(cache, workspace, await notebookSettings.read(), refreshed);
+    return referenceComparer(cache, workspace, await itemSettings.readNotebooks(), refreshed);
   } catch (err) {
     getLogger().warn(`Notebooks compared as text only, IDs included: ${err instanceof Error ? err.message : String(err)}`);
     return undefined;
@@ -218,7 +224,7 @@ export async function recordComparison(
 // Refresh Workspace Information
 
 export interface RefreshOptions {
-  /** Ask which options to use (otherwise notebook and environment details are fetched). Default true. */
+  /** Ask which options to use (otherwise notebook, environment and dataflow details are fetched). Default true. */
   ask?: boolean;
   /**
    * Finish as a command: open the Markdown page when done, or offer to (setting
@@ -233,7 +239,7 @@ export async function refreshInformation(
   fabric: FabricClient,
   selected: WorkspaceService,
   itemsCache: ItemsCache,
-  notebookSettings: NotebookSettings,
+  itemSettings: ItemSettings,
   { ask = true, open = true }: RefreshOptions = {},
 ): Promise<vscode.Uri | undefined> {
   const root = requireProjectRoot('save workspace information in');
@@ -244,6 +250,7 @@ export async function refreshInformation(
   const refreshed = itemsCache.refreshInBackground('Refresh Workspace Information');
   let notebookDetails = true;
   let environmentDetails = true;
+  let dataflowDetails = true;
   if (ask) {
     const options = await vscode.window.showQuickPick(
       [
@@ -265,6 +272,15 @@ export async function refreshInformation(
           picked: true,
           id: 'environmentDetails',
         },
+        {
+          label: 'Dataflow details',
+          description: 'slower: fetches each dataflow',
+          detail:
+            'How each dataflow compares with src/Dataflows. ' +
+            'Also caches the dataflows for Compare All Dataflows with Workspace, and updates the sync state for Upload Changed.',
+          picked: true,
+          id: 'dataflowDetails',
+        },
       ],
       {
         title: `Fabric: Refresh Workspace Information (${workspaceLabel(workspace)})`,
@@ -277,13 +293,17 @@ export async function refreshInformation(
     }
     notebookDetails = options.some((o) => o.id === 'notebookDetails');
     environmentDetails = options.some((o) => o.id === 'environmentDetails');
+    dataflowDetails = options.some((o) => o.id === 'dataflowDetails');
   }
   const config = getConfig();
   const local = await localNotebooks(root);
   const localEnvs = await localEnvironments(root);
-  const references = notebookDetails ? await comparerFor(itemsCache, notebookSettings, workspace, refreshed) : undefined;
+  const localFlows = await localPartsItems(DATAFLOW_PARTS, root);
+  const references = notebookDetails ? await comparerFor(itemsCache, itemSettings, workspace, refreshed) : undefined;
+  const dataflowMapper = dataflowDetails ? dataflowReferenceMapper(itemsCache, workspace, await itemSettings.readDataflows(), refreshed) : undefined;
+  const dataflowSent = dataflowMapper && dataflowUploadTransform(dataflowMapper, true);
   const started = Date.now();
-  const { metadata, notebooks, environments } = await withCancellableProgress(`Refreshing information for ${workspaceLabel(workspace)}`, async (report, isCancelled) =>
+  const { metadata, notebooks, environments, dataflows } = await withCancellableProgress(`Refreshing information for ${workspaceLabel(workspace)}`, async (report, isCancelled) =>
     collectWorkspaceMetadata(fabric, workspace, {
       notebookDetails,
       memberRoles: config.metadata.includeMemberRoles,
@@ -293,6 +313,9 @@ export async function refreshInformation(
       references,
       environmentDetails,
       localEnvironments: localEnvs,
+      dataflowDetails,
+      localDataflows: localFlows,
+      dataflowSent: dataflowSent,
       environments: {
         local: localEnvs.names,
         // Other workspaces' environments are named from the cache, once its refresh has ended.
@@ -338,24 +361,47 @@ export async function refreshInformation(
     }
   }
 
+  let dataflowCache: CacheWriteResult = { kept: [], missing: [] };
+  let dataflowsSynced = 0;
+  if (dataflows) {
+    dataflowCache = await DATAFLOW_CACHE.write(root, workspace.name, dataflows);
+    for (const d of metadata.dataflows ?? []) {
+      const name = d.local === 'Same' ? localName(localFlows, d.name) : undefined;
+      if (name !== undefined) {
+        await recordPartsComparison(DATAFLOW_KIND, root, workspace.name, localFlows, name, 'Same', d.id);
+        dataflowsSynced++;
+      }
+    }
+    for (const { name } of metadata.onlyLocalDataflows ?? []) {
+      await recordPartsComparison(DATAFLOW_KIND, root, workspace.name, localFlows, name, ONLY_LOCAL);
+    }
+  }
+
   const items = metadata.summary.itemTypes.reduce((sum, t) => sum + t.count, 0);
   const cached =
     (notebooks ? `, ${notebooks.length} notebooks cached, ${synced} the same as local recorded as synced` : '') +
-    (environments ? `, ${environments.length} environments cached, ${environmentsSynced} the same as local recorded as synced` : '');
+    (environments ? `, ${environments.length} environments cached, ${environmentsSynced} the same as local recorded as synced` : '') +
+    (dataflows ? `, ${dataflows.length} dataflows cached, ${dataflowsSynced} the same as local recorded as synced` : '');
   getLogger().info(
     `Refreshed information for ${workspaceLabel(workspace)} (${items} items, ${metadata.unavailable.length} sections not available${cached}) in ${duration(Date.now() - started)}: ${vscode.workspace.asRelativePath(md)}`,
   );
   // Called by another command (open: false), the page isn't opened or offered: only warnings show.
   const report = open ? md : undefined;
-  const { notebooksCancelled, environmentsCancelled } = metadata.summary;
-  if (notebooksCancelled || environmentsCancelled) {
-    const notFetched = [notebooksCancelled && `${notebooksCancelled} notebook(s)`, environmentsCancelled && `${environmentsCancelled} environment(s)`].filter(Boolean);
+  const { notebooksCancelled, environmentsCancelled, dataflowsCancelled } = metadata.summary;
+  if (notebooksCancelled || environmentsCancelled || dataflowsCancelled) {
+    const notFetched = [
+      notebooksCancelled && `${notebooksCancelled} notebook(s)`,
+      environmentsCancelled && `${environmentsCancelled} environment(s)`,
+      dataflowsCancelled && `${dataflowsCancelled} dataflow(s)`,
+    ].filter(Boolean);
     const message =
       `Refreshed information for ${workspaceLabel(workspace)}, but cancelled: ${notFetched.join(' and ')} weren't fetched.` +
       (cache.kept.length ? ` The notebook cache keeps the previous version of ${nameList(cache.kept)}, which may be out of date.` : '') +
       (cache.missing.length ? ` The notebook cache has no version of ${nameList(cache.missing)} (Not Fetched).` : '') +
       (environmentCache.kept.length ? ` The environment cache keeps the previous version of ${nameList(environmentCache.kept)}, which may be out of date.` : '') +
       (environmentCache.missing.length ? ` The environment cache has no version of ${nameList(environmentCache.missing)} (Not Fetched).` : '') +
+      (dataflowCache.kept.length ? ` The dataflow cache keeps the previous version of ${nameList(dataflowCache.kept)}, which may be out of date.` : '') +
+      (dataflowCache.missing.length ? ` The dataflow cache has no version of ${nameList(dataflowCache.missing)} (Not Fetched).` : '') +
       ' Run Refresh Workspace Information again to update them.';
     getLogger().warn(message);
     await showReport('warning', message, report);
@@ -427,7 +473,7 @@ async function signedInAccount(auth: FabricAuth): Promise<string | undefined> {
 async function testFormats(
   fabric: FabricClient,
   selected: WorkspaceService,
-  notebookSettings: NotebookSettings,
+  itemSettings: ItemSettings,
 ): Promise<NotebookFormatResult[] | undefined> {
   const root = requireProjectRoot('save the format test report in');
   const workspace = await selected.resolve();
@@ -440,7 +486,7 @@ async function testFormats(
     return undefined;
   }
   notebooks.sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const settings = await notebookSettings.read();
+  const settings = await itemSettings.readNotebooks();
   const references = referenceMapperFor((id, type) => fabric.listItems(id, type), workspace.id, settings);
   const results = await withCancellableProgress(`Testing notebook formats in ${workspaceLabel(workspace)}`, async (report, isCancelled) => {
     const remote = await fetchNotebookSources(fabric, workspace.id, notebooks, {
@@ -557,7 +603,7 @@ export const PROPERTIES_BUTTON: vscode.QuickInputButton = {
 async function compareAll(
   selected: WorkspaceService,
   itemsCache: ItemsCache,
-  notebookSettings: NotebookSettings,
+  itemSettings: ItemSettings,
   remoteDocs: RemoteDocuments,
   refresh: (options: RefreshOptions) => Promise<unknown>,
 ): Promise<void> {
@@ -577,7 +623,7 @@ async function compareAll(
         run('Compare All Notebooks with Workspace', async () => {
           await refresh({ ask: false, open: false });
           if (await readNotebookCache(root, workspace.name)) {
-            await compareAll(selected, itemsCache, notebookSettings, remoteDocs, refresh);
+            await compareAll(selected, itemsCache, itemSettings, remoteDocs, refresh);
           }
         }),
     );
@@ -586,7 +632,7 @@ async function compareAll(
   const local = await localNotebooks(root);
   const remote = cachedSources(cache, workspace.id);
   // The items cache as it is (no refresh), as the notebooks are compared as last fetched.
-  const references = await comparerFor(itemsCache, notebookSettings, workspace, Promise.resolve(true));
+  const references = await comparerFor(itemsCache, itemSettings, workspace, Promise.resolve(true));
 
   const items: CompareItem[] = await withProgress(`Comparing src/Notebooks with ${workspaceLabel(workspace)}…`, async () => {
     const compared: CompareItem[] = [];
@@ -646,7 +692,7 @@ async function compareAll(
       picker.hide();
       void run('Compare All Notebooks with Workspace', async () => {
         await refresh({ ask: false, open: false });
-        await compareAll(selected, itemsCache, notebookSettings, remoteDocs, refresh);
+        await compareAll(selected, itemsCache, itemSettings, remoteDocs, refresh);
       });
     }
   });
@@ -663,7 +709,7 @@ async function compareOne(
   fabric: FabricClient,
   selected: WorkspaceService,
   itemsCache: ItemsCache,
-  notebookSettings: NotebookSettings,
+  itemSettings: ItemSettings,
   remoteDocs: RemoteDocuments,
   uri: vscode.Uri | undefined,
 ): Promise<CompareStatus | undefined> {
@@ -691,7 +737,7 @@ async function compareOne(
     return ONLY_LOCAL;
   }
   await updateCachedNotebook(root, workspace.name, source.notebook.displayName, cacheEntry(source));
-  const references = await comparerFor(itemsCache, notebookSettings, workspace);
+  const references = await comparerFor(itemsCache, itemSettings, workspace);
   const comparison = await withProgress(`Comparing "${files.name}" with ${workspaceLabel(workspace)}…`, async () => compareWithLocal(source, local, references));
   const { status } = comparison;
   const note = comparisonNote(comparison);

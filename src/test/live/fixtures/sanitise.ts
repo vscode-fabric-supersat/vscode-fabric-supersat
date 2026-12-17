@@ -13,10 +13,10 @@ const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:
 export const TIME_PLACEHOLDER = '2000-01-01T00:00:00Z';
 
 /**
- * A valid GUID that names its role: the role's digit repeated, version 4, variant 8, then a
+ * A valid GUID that names its role: the role's digit (or hex letter) repeated, version 4, variant 8, then a
  * number. Never all zeros. E.g. role 2, number 1: `22222222-2222-4222-8222-000000000001`.
  */
-const placeholder = (role: number, n: number): string => {
+const placeholder = (role: number | string, n: number): string => {
   const d = String(role);
   return `${d.repeat(8)}-${d.repeat(4)}-4${d.repeat(3)}-8${d.repeat(3)}-${String(n).padStart(12, '0')}`;
 };
@@ -37,8 +37,10 @@ export const PLACEHOLDER_IDS = {
   environment: placeholder(3, 1),
   /** The SQL analytics endpoint of `lakehouse`. */
   endpoint: placeholder(4, 1),
-  /** The sample's own item (the notebook or environment). */
+  /** The sample's own item (the notebook, environment or dataflow). */
   item: placeholder(5, 1),
+  /** The warehouse dataflows refer to. */
+  warehouse: placeholder(8, 1),
 } as const;
 export type IdRole = keyof typeof PLACEHOLDER_IDS;
 
@@ -48,6 +50,10 @@ const NUMBERED_ROLES = {
   cell: 6,
   /** Any ID in a run's outputs and cell status (session, message, user, tenant, instance). */
   run: 7,
+  /** A dataflow's query and query group IDs (`queryMetadata.json`): an API recipe writes them as these placeholders. */
+  query: 9,
+  /** Any ID in a dataflow's `connections` (`queryMetadata.json`): the data source's cluster and its own ID. */
+  connection: 'a',
 } as const;
 export type NumberedRole = keyof typeof NUMBERED_ROLES;
 
@@ -64,7 +70,7 @@ const NUMBERED = new RegExp(`^([${Object.values(NUMBERED_ROLES).join('')}])\\1{7
  */
 export function volatileIds(ipynb: string): Map<string, string> {
   const found = new Map<string, string>();
-  const counts: Record<NumberedRole, number> = { cell: 0, run: 0 };
+  const counts: Record<NumberedRole, number> = { cell: 0, run: 0, query: 0, connection: 0 };
   const add = (id: string, role: NumberedRole) => {
     const key = id.toLowerCase();
     if (!found.has(key) && key !== ALL_ZEROS_ID) {
@@ -87,6 +93,38 @@ export function volatileIds(ipynb: string): Map<string, string> {
     ids(JSON.stringify(cell.outputs ?? []), 'run');
     ids(typeof cell.metadata?.cellStatus === 'string' ? cell.metadata.cellStatus : '', 'run');
   }
+  return found;
+}
+
+/**
+ * The IDs in a dataflow's `queryMetadata.json` that are new each time its sample is made, each
+ * with the placeholder it gets, numbered in the order they appear: every query's and query
+ * group's ID, and every ID in its `connections`. Not JSON: none.
+ */
+export function dataflowVolatileIds(queryMetadata: string): Map<string, string> {
+  const found = new Map<string, string>();
+  const counts = { query: 0, connection: 0 };
+  const add = (text: string, role: 'query' | 'connection') => {
+    for (const id of text.match(GUID) ?? []) {
+      const key = id.toLowerCase();
+      if (!found.has(key) && key !== ALL_ZEROS_ID) {
+        found.set(key, numberedPlaceholder(role, ++counts[role]));
+      }
+    }
+  };
+  let metadata: { queriesMetadata?: Record<string, { queryId?: unknown }>; queryGroups?: { id?: unknown }[]; connections?: unknown };
+  try {
+    metadata = JSON.parse(queryMetadata) as typeof metadata;
+  } catch {
+    return found;
+  }
+  for (const query of Object.values(metadata.queriesMetadata ?? {})) {
+    add(typeof query.queryId === 'string' ? query.queryId : '', 'query');
+  }
+  for (const group of metadata.queryGroups ?? []) {
+    add(typeof group.id === 'string' ? group.id : '', 'query');
+  }
+  add(JSON.stringify(metadata.connections ?? []), 'connection');
   return found;
 }
 

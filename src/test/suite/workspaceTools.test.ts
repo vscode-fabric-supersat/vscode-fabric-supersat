@@ -359,7 +359,7 @@ suite('Local diagnostic files, history and sync state', () => {
     await recordSync(root, 'Sales (dev)', 'Multi', 'a\nb\n', 'download');
     const after = await readSyncState(root, 'Sales (dev)');
     assert.strictEqual(await changedSinceSync(after, 'Multi', 'a\r\nb\r\n'), false);
-    assert.deepStrictEqual(await readSyncState(root, 'Other'), { notebooks: {}, environments: {} }, 'per workspace');
+    assert.deepStrictEqual(await readSyncState(root, 'Other'), { notebooks: {}, environments: {}, dataflows: {} }, 'per workspace');
     assert.ok(text(vscode.Uri.joinPath(workspaceStateDir(root, 'Sales (dev)'), 'sync-state.json')));
   });
 
@@ -702,8 +702,8 @@ suite('Workspace metadata and comparing with local notebooks', () => {
     const collect = (environmentDetails: boolean) =>
       collectWorkspaceMetadata(environmentClient, { id: 'ws', name: 'Sales' }, { notebookDetails: false, memberRoles: false, concurrency: 2, environmentDetails, localEnvironments });
     const { metadata: m, environments } = await collect(true);
-    assert.deepStrictEqual(environments?.map((e) => [e.environment.displayName, e.files?.map((f) => f.path) ?? e.error]).sort(), [
-      ['Broken', environments?.find((e) => e.environment.id === 'envC')?.error],
+    assert.deepStrictEqual(environments?.map((e) => [e.item.displayName, e.files?.map((f) => f.path) ?? e.error]).sort(), [
+      ['Broken', environments?.find((e) => e.item.id === 'envC')?.error],
       ['Changed', ['Setting/Sparkcompute.yml']],
       ['Spark', ['Setting/Sparkcompute.yml']],
     ], 'every environment fetched is returned, for the cache, without .platform');

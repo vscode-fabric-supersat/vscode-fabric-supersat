@@ -1,6 +1,7 @@
 /**
  * Keeps the lakehouse and environment names in a notebook's `<Name>.yaml` and the IDs in its
- * `.py` header in step (see `notebooks/referenceNames.ts`):
+ * `.py` header in step (see `notebooks/referenceNames.ts`), with what every kind shares
+ * (`namesSync.ts`, where the watching is done):
  *
  * - **Saving `<Name>.yaml` in the editor** applies the names that save changed to the header,
  *   compared with the file as it was on disk just before. Their IDs come from the items cache
@@ -27,18 +28,15 @@
  *   a save is checked, and an own write whose event comes late is still ignored.
  */
 import * as vscode from 'vscode';
-import { type FileEvents, watchFiles } from '../util/fileWatcher';
-import { workspaceLabels } from '../items/cache';
+import type { FileEvents } from '../util/fileWatcher';
 import type { ItemsCache } from '../items/itemsCache';
 import {
   findNotebookContent,
-  deleteIfEmptied,
   isNotebookContent,
   NEW_PROPERTIES_FILE,
   type NotebookFiles,
   notebookFiles,
   NOTEBOOKS_DIR,
-  OwnChanges,
   PROPERTIES_EXTENSION,
   readText,
   readTextIfExists,
@@ -46,83 +44,104 @@ import {
   writeNotebookPy,
   writeReferenceNames,
 } from '../notebooks/files';
-import type { Unit } from '../notebooks/notebookQueue';
-import type { NotebookSettings } from '../notebooks/notebookSettings';
+import type { ItemSettings } from '../items/itemSettings';
 import {
   alignHeaderNames,
   compareNames,
   diffNames,
-  findByName,
   type HeaderNames,
   headerYamlNames,
-  type Lookup,
   nameFinder,
-  nameKey,
   namesFromHeader,
   type NamesDiff,
   namesToFind,
   namesToHeader,
   readYamlNames,
-  type Refresh,
-  type ResolvedItem,
   yamlNames,
 } from '../notebooks/referenceNames';
-import { type AutosaveOptions, isAutosaveWhileEditing, trackEditing } from '../util/autosave';
-import { runAsCommand } from '../util/commands';
 import { ActionNeededError } from '../util/errorFix';
-import { reportError } from '../util/errors';
 import { projectRoot } from '../util/localState';
 import { getLogger } from '../util/logger';
-import { ask, notify } from '../util/notify';
-import { withProgress } from '../util/progress';
+import { notify } from '../util/notify';
 import { parseYamlText } from '../util/yamlFile';
 import type { Feature } from './feature';
+import {
+  capitalize,
+  checkAll,
+  checkSaved,
+  findNames,
+  fixMismatches,
+  inQueue,
+  type Mismatch,
+  type NamesKind,
+  type NamesWatcher,
+  type NamesWatchOptions,
+  noteInStep,
+  readNamesFile,
+  refreshQuietly,
+  resolveMismatches,
+  safeParse,
+  UNNAMED_REASON,
+  type UnnamedReferences,
+  USE_NAMES,
+  watchNames,
+} from './namesSync';
 import { openDocument } from './notebookSync';
 import { notebookQueue } from './notebookQueue';
 import { applyCacheRenames } from './notebookRenames';
 import { pathBelow } from '../util/uris';
 
-const TITLE = 'Apply Notebook Names';
-const FIX_TITLE = 'Fix Notebook Names';
-
 export const USE_HEADER = 'Use Header';
-export const USE_NAMES = 'Use Names';
+export { USE_NAMES };
 export type NamesFix = typeof USE_HEADER | typeof USE_NAMES;
+export type { FileEvents, NamesWatcher, NamesWatchOptions };
 
 /** What checking and fixing a notebook's names needs. */
 export interface NamesServices {
   cache: ItemsCache;
-  notebookSettings: NotebookSettings;
+  itemSettings: ItemSettings;
   /** The workspace an all-zeros workspace ID stands for: the selected one, the notebooks' own. */
   ownWorkspaceId(): string | undefined;
 }
 
 /** A notebook whose `<Name>.yaml` names and `.py` header disagree, and where; or whose `<Name>.yaml` can't be read, so they can't be compared. */
-export interface NamesMismatch {
-  files: NotebookFiles;
-  differences: string[];
-  /** The `<Name>.yaml`'s YAML error, naming its line: neither fix can be made until it's fixed. */
-  unreadable?: string;
-}
+export type NamesMismatch = Mismatch<NotebookFiles>;
 
-/** How long after a change on disk the watcher checks, so a burst (e.g. a checkout) is checked once. */
-const WATCH_DELAY_MS = 1000;
+/** A notebook whose `<Name>.yaml` was written from its `.py` header without a name for some of its attachments (their IDs). */
+export type UnnamedAttachments = UnnamedReferences;
 
-/**
- * Told the name of each notebook found in step by a check, or put in step by a fix, from any
- * command: the watcher then forgets what it warned about for it, so the same disagreement
- * coming back later is warned about again.
- */
-const inStepListeners = new Set<(name: string) => void>();
-function noteInStep(name: string): void {
-  inStepListeners.forEach((listener) => listener(name));
-}
+/** Notebooks as a kind whose names are kept in step with its content (see `namesSync.ts`). */
+const NOTEBOOK_NAMES: NamesKind<NotebookFiles, NamesDiff, NamesServices> = {
+  noun: 'notebook',
+  nouns: 'notebooks',
+  what: 'lakehouse and environment',
+  content: '.py header',
+  contentShort: 'header',
+  useContent: USE_HEADER,
+  titles: { apply: 'Apply Notebook Names', fix: 'Fix Notebook Names' },
+  queue: notebookQueue,
+  template: NEW_PROPERTIES_FILE,
+  filesOf: (root, uri, watched) => notebookOfFile(root, uri, watched ? ['.py', PROPERTIES_EXTENSION] : [PROPERTIES_EXTENSION]),
+  filesNamed: (root, name) => notebookFiles(root, name),
+  watchGlob: `${SOURCE_DIR}/${NOTEBOOKS_DIR}/*/*.{py,yaml}`,
+  changed: changedNames,
+  applySave: applySaved,
+  check: (files, services) => checkNotebookNames(files, services),
+  useContentNames: (files, services) => useHeaderNames(files, services),
+  useYamlNames: (files, services) => useYamlNames(files, services),
+  explain: {
+    upload: `${USE_HEADER} writes the names from the .py header, which is what is uploaded. ${USE_NAMES} sets the .py header (and .ipynb) from the names, then uploads that. Upload As Is changes neither: the header is uploaded.`,
+    sync: `${USE_HEADER} writes the names from the .py header. ${USE_NAMES} sets the .py header (and .ipynb) from the names. Leave changes neither. The sync then compares the files as they are.`,
+    synced: `${USE_HEADER} writes the names from the .py header, as the sync's downloads do. ${USE_NAMES} sets the .py header (and .ipynb) from the names, so the notebook then differs from the workspace's. Leave changes neither.`,
+  },
+  unnamedMessage,
+};
 
 export const notebookNames: Feature = {
   name: 'notebookNames',
-  activate(context, { items: cache, workspace: selected, notebookSettings }) {
+  activate(context, { items: cache, workspace: selected, itemSettings }) {
     context.subscriptions.push(
-      watchNotebookNames({ cache, notebookSettings, ownWorkspaceId: () => selected.selectedId }),
+      watchNotebookNames({ cache, itemSettings, ownWorkspaceId: () => selected.selectedId }),
       // Renames a refresh saw update the names (waited for by the refresh, so the checks after it see them).
       cache.onDidRename(async (renamed) => {
         const root = projectRoot();
@@ -134,203 +153,28 @@ export const notebookNames: Feature = {
   },
 };
 
-export type { FileEvents };
-
-/** What `watchNotebookNames` takes from VS Code and the rest of the extension; tests pass their own. */
-export interface NamesWatchOptions extends AutosaveOptions {
-  /** The project folder; defaults to `projectRoot`. */
-  root?: () => vscode.Uri | undefined;
-  /** Shows a message; defaults to `notify`. */
-  notify?: typeof notify;
-  /** Reports why a save's names weren't applied; defaults to `reportError`. */
-  report?: (title: string, err: unknown) => Promise<void>;
-  /** Watches the files a pattern matches on disk; defaults to `watchFiles` (VS Code's watcher, and the Linux and macOS backstop). */
-  watch?: (pattern: vscode.RelativePattern) => FileEvents;
-  /** How long after a change on disk the watcher checks; defaults to 1s. */
-  watchDelayMs?: number;
-}
-
-/** `watchNotebookNames`' handlers, to dispose of. */
-export interface NamesWatcher extends vscode.Disposable {
-  /** Resolves once every save and change on disk seen so far has been handled (for tests). */
-  settled(): Promise<void>;
-}
-
 /**
  * Applies the names a save of a notebook's `<Name>.yaml` in the editor changed to its header,
  * and warns about notebooks whose `.yaml` or `.py` changed on disk outside the extension so
  * that their names and header disagree (see the top of this file).
  */
 export function watchNotebookNames(services: NamesServices, options: NamesWatchOptions = {}): NamesWatcher {
-  const root = options.root ?? projectRoot;
-  const show = options.notify ?? notify;
-  const report = options.report ?? reportError;
-  const quietSave = options.quietSave ?? isAutosaveWhileEditing;
-  /** Each `<Name>.yaml` being saved: its text on disk just before the save, and whether the save is quiet. */
-  const before = new Map<string, { read: Promise<string | undefined>; quiet: boolean }>();
-  /**
-   * Each `<Name>.yaml` autosaved while being edited, and not yet handled as a save: its text
-   * before the first of those autosaves (`baseline`, what the save is compared with), and the
-   * text last autosaved, to tell whether someone else changed the file since (then the file
-   * as it was then is the baseline).
-   */
-  const pending = new Map<string, { baseline: string | undefined; saved: string }>();
-  /** Once the user is done with a file autosaved while being edited, it's handled as a save. */
-  const editing = trackEditing((uri) => {
-    const key = uri.toString();
-    const files = notebookOfFile(root(), uri, [PROPERTIES_EXTENSION]);
-    if (!files) {
-      return;
-    }
-    let disk: string | undefined;
-    let read = false;
-    track(
-      inQueue(files, `the autosaved ${files.name}.yaml`, services, async (unitServices, unit) => {
-        // Read once: done again after a rename meanwhile, it applies the same save.
-        if (!read) {
-          read = true;
-          disk = await readTextIfExists(uri).catch(() => undefined);
-          if (!pending.has(key) || disk === undefined) {
-            pending.delete(key);
-            disk = undefined;
-            return;
-          }
-        }
-        if (disk !== undefined) {
-          await handleSave(files, key, disk, disk, unitServices, unit);
-        }
-      }),
-    );
-  }, options);
-  /** Work started and not yet finished (`settled`). */
-  const inFlight = new Set<Promise<unknown>>();
-  const track = (work: Promise<unknown>) => {
-    inFlight.add(work);
-    const done = () => inFlight.delete(work);
-    work.then(done, done);
-  };
+  return watchNames(NOTEBOOK_NAMES, services, options);
+}
 
-  const disposables = [
-    vscode.workspace.onWillSaveTextDocument((event) => {
-      if (!notebookOfFile(root(), event.document.uri, [PROPERTIES_EXTENSION])) {
-        return;
-      }
-      const read = readTextIfExists(event.document.uri).catch(() => undefined);
-      before.set(event.document.uri.toString(), { read, quiet: quietSave(event) });
-      event.waitUntil(read.then(() => []));
-    }),
-    vscode.workspace.onDidSaveTextDocument((document) => {
-      const files = notebookOfFile(root(), document.uri, [PROPERTIES_EXTENSION]);
-      const key = document.uri.toString();
-      const previous = before.get(key);
-      before.delete(key);
-      if (!files || !previous) {
-        return;
-      }
-      const text = document.getText();
-      if (previous.quiet) {
-        // Only noted: what the file said before, for when the user is done with it.
-        track(
-          notebookQueue.run(
-            files.name,
-            `an autosave of ${files.name}.yaml`,
-            async () => {
-              const disk = await previous.read;
-              const waiting = pending.get(key);
-              pending.set(key, { baseline: waiting && waiting.saved === disk ? waiting.baseline : disk, saved: text });
-            },
-            { retries: 0 },
-          ),
-        );
-        editing.wait(document.uri);
-        return;
-      }
-      editing.done(document.uri);
-      track(inQueue(files, `the save of ${files.name}.yaml`, services, async (unitServices, unit) => handleSave(files, key, await previous.read, text, unitServices, unit)));
-    }),
-    editing,
-    watchNames(services, {
-      root,
-      show,
-      track,
-      watch: options.watch ?? ((pattern) => watchFiles(pattern)),
-      delayMs: options.watchDelayMs ?? WATCH_DELAY_MS,
-    }),
-  ];
-
-  /** What each save being handled (by `handleSave`) compares with, worked out on its first attempt: done again after a rename meanwhile, it applies the same change. */
-  const handling = new Map<string, { old: string | undefined; diff?: NamesDiff }>();
-
-  /**
-   * Handles a save of a notebook's `<Name>.yaml` as `text`, whose text on disk was `disk` just
-   * before: compared with the file before the autosaves that led up to it, if any (`pending`).
-   * Runs in the notebook's queue, with `unitServices`' items cache.
-   */
-  async function handleSave(files: NotebookFiles, key: string, disk: string | undefined, text: string, unitServices: NamesServices, unit: Unit): Promise<void> {
-    let first = handling.get(key);
-    if (!first) {
-      const waiting = pending.get(key);
-      pending.delete(key);
-      // Unless someone else changed the file since the last autosave.
-      const old = waiting && waiting.saved === disk ? waiting.baseline : disk;
-      const { diff, problem } = changedNames(files, old, text);
-      if (problem) {
-        show('warning', problem);
-      }
-      first = { old, diff };
-      handling.set(key, first);
-    }
-    const { old, diff } = first;
-    let again = false;
-    try {
-      if (diff) {
-        await runAsCommand(TITLE, async () => {
-          try {
-            await applySaved(files, old, diff, unitServices);
-          } catch (err) {
-            // A rename meanwhile: the queue applies the save again.
-            if (unit.changed() && !unit.final) {
-              again = true;
-              throw err;
-            }
-            await report(TITLE, err);
-          }
-        });
-      }
-    } finally {
-      if (!again) {
-        handling.delete(key);
-      }
-    }
-    // After the names it changed are applied: a file that sets nothing now is deleted (or asked about).
-    await deleteIfEmptied(files.root, files.properties, NEW_PROPERTIES_FILE).catch((err: unknown) =>
-      getLogger().warn(`${files.name}.yaml not deleted: ${err instanceof Error ? err.message : String(err)}`),
-    );
+/** Applies the names a save changed (`diff`) to the notebook's header; `old` is the `.yaml` before the save. */
+async function applySaved(files: NotebookFiles, old: string | undefined, diff: NamesDiff, unitServices: NamesServices, show: typeof notify): Promise<void> {
+  const file = `${files.name}.yaml`;
+  const { cache } = unitServices;
+  const py = await readNotebookPy(files, `The names in ${file} weren't applied`);
+  const oldNames = yamlNames(old === undefined ? undefined : safeParse(files.properties, old));
+  const aligned = alignHeaderNames(await namesFromHeader(py, cache, unitServices.ownWorkspaceId()), oldNames, nameFinder(await cache.workspaces()));
+  const { changes, source } = await applyNames(files, py, diff, aligned, unitServices, { failure: `The names in ${file} weren't applied`, retry: `save ${file} again` });
+  if (!changes.length) {
+    getLogger().info(`Notebook "${files.name}": the names saved in ${file} are what its header already has`);
+    return;
   }
-
-  /** Applies the names a save changed (`diff`) to the notebook's header; `old` is the `.yaml` before the save. */
-  async function applySaved(files: NotebookFiles, old: string | undefined, diff: NamesDiff, unitServices: NamesServices): Promise<void> {
-    const file = `${files.name}.yaml`;
-    const { cache } = unitServices;
-    const py = await readNotebookPy(files, `The names in ${file} weren't applied`);
-    const oldNames = yamlNames(old === undefined ? undefined : safeParse(files.properties, old));
-    const aligned = alignHeaderNames(await namesFromHeader(py, cache, unitServices.ownWorkspaceId()), oldNames, nameFinder(await cache.workspaces()));
-    const { changes, source } = await applyNames(files, py, diff, aligned, unitServices, { failure: `The names in ${file} weren't applied`, retry: `save ${file} again` });
-    if (!changes.length) {
-      getLogger().info(`Notebook "${files.name}": the names saved in ${file} are what its header already has`);
-      return;
-    }
-    show('info', `Notebook "${files.name}" from ${file}: ${changes.join('; ')}. ${source} Upload it to apply it in Fabric.`);
-  }
-
-  return {
-    dispose: () => disposables.forEach((d) => d.dispose()),
-    settled: async () => {
-      while (inFlight.size) {
-        await Promise.allSettled([...inFlight]);
-      }
-    },
-  };
+  show('info', `Notebook "${files.name}" from ${file}: ${changes.join('; ')}. ${source} Upload it to apply it in Fabric.`);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -345,10 +189,10 @@ export function watchNotebookNames(services: NamesServices, options: NamesWatchO
  * sees no change half-applied.
  */
 export function checkNotebookNames(files: NotebookFiles, services: NamesServices): Promise<NamesMismatch | undefined> {
-  return inQueue(files, `the check of ${files.name}.yaml against its header`, services, async (unitServices) => {
+  return inQueue(notebookQueue, files.name, `the check of ${files.name}.yaml against its header`, services, async (unitServices) => {
     const mismatch = await checkNames(files, unitServices);
     if (!mismatch) {
-      noteInStep(files.name);
+      noteInStep('notebook', files.name);
     }
     return mismatch;
   });
@@ -362,14 +206,11 @@ async function checkNames(files: NotebookFiles, services: NamesServices): Promis
   if (py === undefined || !isNotebookContent('py', py)) {
     return undefined;
   }
-  const text = await readTextIfExists(files.properties);
-  let parsed: unknown;
-  try {
-    parsed = text === undefined ? undefined : parseYamlText(files.properties, text).document.toJS();
-  } catch (err) {
-    return { files, differences: [], unreadable: err instanceof Error ? err.message : String(err) };
+  const read = await readNamesFile(files);
+  if ('mismatch' in read) {
+    return read.mismatch;
   }
-  const { names, problems } = readYamlNames(parsed);
+  const { names, problems } = readYamlNames(read.parsed);
   const header: HeaderNames = await namesFromHeader(py, services.cache, services.ownWorkspaceId());
   const compare = async () => compareNames(header, names, nameFinder(await services.cache.workspaces()));
   let result = await compare();
@@ -382,78 +223,18 @@ async function checkNames(files: NotebookFiles, services: NamesServices): Promis
 }
 
 /** `checkNotebookNames` for each notebook, one at a time (a refresh for one helps the next). A notebook that can't be checked is logged and left out. */
-export async function checkAllNotebookNames(notebooks: readonly NotebookFiles[], services: NamesServices): Promise<NamesMismatch[]> {
-  const mismatches: NamesMismatch[] = [];
-  for (const files of notebooks) {
-    try {
-      const mismatch = await checkNotebookNames(files, services);
-      if (mismatch) {
-        mismatches.push(mismatch);
-      }
-    } catch (err) {
-      getLogger().warn(`Notebook "${files.name}": lakehouse and environment names not checked: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  return mismatches;
+export function checkAllNotebookNames(notebooks: readonly NotebookFiles[], services: NamesServices): Promise<NamesMismatch[]> {
+  return checkAll(NOTEBOOK_NAMES, notebooks, services);
 }
 
 /**
  * Checks `notebooks` before an upload or a sync (`'sync'`: one making the workspace match
  * `src/`), or after a sync made `src/` match the workspace (`'synced'`), and, if any names
  * don't match their header, asks (modal) whether to use the header, use the names, or leave
- * them, and does it. Returns whether to go on: `false` if the question was dismissed, or a fix
- * failed and going on was declined (after a sync, there is nothing left to go on with).
+ * them, and does it (see `resolveMismatches`). Returns whether to go on.
  */
-export async function resolveNameMismatches(notebooks: readonly NotebookFiles[], services: NamesServices, when: 'upload' | 'sync' | 'synced'): Promise<boolean> {
-  const checked = await withProgress('Checking lakehouse and environment names…', () => checkAllNotebookNames(notebooks, services));
-  const unreadable = checked.filter((m) => m.unreadable);
-  // An upload reports them itself: reading the description stops it (Upload All skips the notebook, saying why).
-  if (unreadable.length && when !== 'upload') {
-    warnUnreadable(unreadable);
-  }
-  const mismatches = checked.filter((m) => !m.unreadable);
-  if (!mismatches.length) {
-    return true;
-  }
-  logMismatches(mismatches);
-  const leave = when === 'upload' ? 'Upload As Is' : 'Leave';
-  const explain = {
-    upload: `${USE_HEADER} writes the names from the .py header, which is what is uploaded. ${USE_NAMES} sets the .py header (and .ipynb) from the names, then uploads that. ${leave} changes neither: the header is uploaded.`,
-    sync: `${USE_HEADER} writes the names from the .py header. ${USE_NAMES} sets the .py header (and .ipynb) from the names. ${leave} changes neither. The sync then compares the files as they are.`,
-    synced: `${USE_HEADER} writes the names from the .py header, as the sync's downloads do. ${USE_NAMES} sets the .py header (and .ipynb) from the names, so the notebook then differs from the workspace's. ${leave} changes neither.`,
-  }[when];
-  const choice = await ask('warning', mismatchTitle(mismatches), { modal: true, detail: [mismatchDetail(mismatches), explain].join('\n\n') }, USE_HEADER, USE_NAMES, leave);
-  if (!choice) {
-    return false;
-  }
-  if (choice !== USE_HEADER && choice !== USE_NAMES) {
-    return true;
-  }
-  const { failed, unnamed } = await withProgress('Fixing lakehouse and environment names…', () => fixNames(mismatches, choice, services));
-  if (unnamed.length) {
-    notify('warning', unnamedMessage(unnamed), [], undefined, { logged: true });
-  }
-  if (!failed.length) {
-    return true;
-  }
-  if (when === 'synced') {
-    notify('warning', `${choice} didn't work for ${failed.map((f) => `"${f.name}"`).join(', ')}: ${failed.map((f) => f.reason).join(' ')}`, [], undefined, { logged: true });
-    return true;
-  }
-  const go = when === 'upload' ? 'Upload As Is' : 'Continue';
-  const answer = await ask(
-    'warning',
-    `${choice} didn't work for ${failed.length === 1 ? `notebook "${failed[0].name}"` : `${failed.length} notebooks`}. ${when === 'upload' ? 'Upload anyway?' : 'Sync anyway?'}`,
-    { modal: true, detail: failed.map((f) => f.reason).join('\n\n') },
-    go,
-  );
-  return answer === go;
-}
-
-/** A notebook whose `<Name>.yaml` was written from its `.py` header without a name for some of its attachments (their IDs). */
-export interface UnnamedAttachments {
-  name: string;
-  ids: string[];
+export function resolveNameMismatches(notebooks: readonly NotebookFiles[], services: NamesServices, when: 'upload' | 'sync' | 'synced'): Promise<boolean> {
+  return resolveMismatches(NOTEBOOK_NAMES, notebooks, services, when);
 }
 
 /**
@@ -461,38 +242,12 @@ export interface UnnamedAttachments {
  * `unnamed` are the notebooks fixed by `USE_HEADER` whose header has attachments the items
  * cache can't name: left out of the `.yaml`, so the files still don't say the same.
  */
-export async function fixNames(
+export function fixNames(
   mismatches: readonly NamesMismatch[],
   fix: NamesFix,
   services: NamesServices,
 ): Promise<{ fixed: string[]; failed: { name: string; reason: string }[]; unnamed: UnnamedAttachments[] }> {
-  const fixed: string[] = [];
-  const failed: { name: string; reason: string }[] = [];
-  const unnamed: UnnamedAttachments[] = [];
-  const log = getLogger();
-  for (const { files } of mismatches) {
-    try {
-      if (fix === USE_HEADER) {
-        const ids = await useHeaderNames(files, services);
-        if (ids.length) {
-          unnamed.push({ name: files.name, ids });
-          log.warn(`Notebook "${files.name}": wrote the names in ${files.name}.yaml from its .py header, except for ${ids.join(', ')}: ${UNNAMED_REASON}`);
-        } else {
-          log.info(`Notebook "${files.name}": wrote the names in ${files.name}.yaml from its .py header`);
-        }
-      } else {
-        const changes = await useYamlNames(files, services);
-        log.info(`Notebook "${files.name}" from ${files.name}.yaml: ${changes.length ? changes.join('; ') : 'nothing to change'}`);
-      }
-      fixed.push(files.name);
-      noteInStep(files.name);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      log.warn(reason);
-      failed.push({ name: files.name, reason });
-    }
-  }
-  return { fixed, failed, unnamed };
+  return fixMismatches(NOTEBOOK_NAMES, mismatches, fix, services);
 }
 
 /**
@@ -501,15 +256,13 @@ export async function fixNames(
  * keeps them, the `.yaml` leaves them out.
  */
 export function useHeaderNames(files: NotebookFiles, services: NamesServices): Promise<string[]> {
-  return inQueue(files, `${USE_HEADER} for ${files.name}`, services, async (unitServices) => {
+  return inQueue(notebookQueue, files.name, `${USE_HEADER} for ${files.name}`, services, async (unitServices) => {
     const file = `${files.name}.yaml`;
     checkSaved([files.properties], `The names in ${file} weren't written`, 'try again');
     const py = await readNotebookPy(files, `The names in ${file} weren't written`);
     return (await writeReferenceNames(files, py, unitServices.cache, unitServices.ownWorkspaceId())).unnamed;
   });
 }
-
-const UNNAMED_REASON = 'not in the items cache (no access, deleted, or created since it was listed)';
 
 /** Says which notebooks' `.py` header still has attachments their `<Name>.yaml` doesn't name, and what to do. */
 function unnamedMessage(unnamed: readonly UnnamedAttachments[]): string {
@@ -528,7 +281,7 @@ function unnamedMessage(unnamed: readonly UnnamedAttachments[]): string {
  * Returns what changed.
  */
 export function useYamlNames(files: NotebookFiles, services: NamesServices): Promise<string[]> {
-  return inQueue(files, `${USE_NAMES} for ${files.name}`, services, (unitServices) => applyYamlNames(files, unitServices));
+  return inQueue(notebookQueue, files.name, `${USE_NAMES} for ${files.name}`, services, (unitServices) => applyYamlNames(files, unitServices));
 }
 
 async function applyYamlNames(files: NotebookFiles, services: NamesServices): Promise<string[]> {
@@ -553,220 +306,8 @@ async function applyYamlNames(files: NotebookFiles, services: NamesServices): Pr
   return diff ? (await applyNames(files, py, diff, aligned, services, { failure, retry: 'try again' })).changes : [];
 }
 
-function mismatchTitle(mismatches: readonly NamesMismatch[]): string {
-  return mismatches.length === 1
-    ? `The lakehouse and environment names in ${mismatches[0].files.name}.yaml don't match notebook "${mismatches[0].files.name}"'s .py header.`
-    : `The lakehouse and environment names in ${mismatches.length} notebooks' <Name>.yaml don't match their .py header.`;
-}
-
-/** Each mismatch on a line, the first few only. */
-function mismatchDetail(mismatches: readonly NamesMismatch[], max = 8): string {
-  const lines = mismatches.slice(0, max).map((m) => `${m.files.name}: ${m.differences.join('; ')}.`);
-  if (mismatches.length > max) {
-    lines.push(`…and ${mismatches.length - max} more (see the log).`);
-  }
-  return lines.join('\n');
-}
-
-/** Warns that these notebooks' `<Name>.yaml` can't be read, so their names weren't checked, with the file a click away. */
-function warnUnreadable(unreadable: readonly NamesMismatch[], show = notify): void {
-  const message =
-    unreadable.length === 1
-      ? `The lakehouse and environment names of notebook "${unreadable[0].files.name}" weren't checked against its .py header: ${unreadable[0].unreadable}`
-      : `The lakehouse and environment names of ${unreadable.length} notebooks weren't checked against their .py header, as their <Name>.yaml can't be read: ${unreadable.map((m) => m.unreadable).join(' ')}`;
-  const open = unreadable.length === 1 ? [`Open ${unreadable[0].files.name}.yaml`] : [];
-  show('warning', message, open, () => vscode.window.showTextDocument(unreadable[0].files.properties));
-}
-
-function logMismatches(mismatches: readonly NamesMismatch[]): void {
-  const log = getLogger();
-  for (const { files, differences } of mismatches) {
-    log.warn(`Notebook "${files.name}": the names in ${files.name}.yaml don't match its .py header: ${differences.join('; ')}`);
-  }
-}
-
-// ---------------------------------------------------------------------------------------
-// Watching
-
-/**
- * Watches each notebook's `<Name>.yaml` and `.py` for changes on disk made outside the
- * extension (checkout, pull, merge, another tool): the extension's own writes and saves in
- * the editor are left out, by the file's text once the burst is over (`OwnChanges`). A short
- * while after the last change, it checks the notebooks changed and warns once about those
- * whose names and header disagree, offering to fix them. The same disagreement isn't warned
- * about twice in a session.
- */
-function watchNames(
-  services: NamesServices,
-  {
-    root: projectFolder,
-    show,
-    track,
-    watch: createWatcher,
-    delayMs,
-  }: {
-    root: () => vscode.Uri | undefined;
-    show: typeof notify;
-    /** Notes work started, for `NamesWatcher.settled`. */
-    track: (work: Promise<unknown>) => void;
-    watch: (pattern: vscode.RelativePattern) => FileEvents;
-    delayMs: number;
-  },
-): vscode.Disposable {
-  /** Which changes on disk are the extension's own writes or saves in the editor. */
-  const own = new OwnChanges((uri) => notebookOfFile(projectFolder(), uri, ['.py', PROPERTIES_EXTENSION]) !== undefined);
-  const pending = new Map<string, vscode.Uri[]>();
-  /** What each notebook was last warned about. */
-  const warned = new Map<string, string>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Ends the work `track`ed while a check is waiting for its timer. */
-  let waited: (() => void) | undefined;
-  let running = Promise.resolve();
-  let watcher: vscode.Disposable | undefined;
-
-  const onChange = (uri: vscode.Uri) => {
-    const files = notebookOfFile(projectFolder(), uri, ['.py', PROPERTIES_EXTENSION]);
-    if (!files) {
-      return;
-    }
-    pending.set(files.name, [...(pending.get(files.name) ?? []), uri]);
-    clearTimeout(timer);
-    if (!waited) {
-      track(new Promise<void>((resolve) => (waited = resolve)));
-    }
-    timer = setTimeout(() => {
-      const done = waited;
-      waited = undefined;
-      running = running.then(check).catch((err: unknown) => {
-        getLogger().warn(`Notebook names not checked after a change on disk: ${err instanceof Error ? err.message : String(err)}`);
-      });
-      track(running);
-      done?.();
-    }, delayMs);
-  };
-
-  const check = async () => {
-    const root = projectFolder();
-    const changed = [...pending];
-    pending.clear();
-    const log = getLogger();
-    const names: string[] = [];
-    for (const [name, uris] of changed) {
-      const seen = new Set<string>();
-      let outside = false;
-      for (const uri of uris) {
-        if (seen.has(uri.toString())) {
-          continue;
-        }
-        seen.add(uri.toString());
-        const read = await own.read(uri);
-        log.debug(
-          `${vscode.workspace.asRelativePath(uri)} ${read.text === undefined ? 'deleted' : 'changed'} on disk: ${
-            read.outside ? 'from outside the extension and the editor, so checked' : 'as the extension wrote it, VS Code saved it, or it was last checked, so not checked'
-          }`,
-        );
-        outside ||= read.outside;
-      }
-      if (outside) {
-        names.push(name);
-      }
-    }
-    if (!root || !names.length) {
-      return;
-    }
-    const mismatches: NamesMismatch[] = [];
-    for (const name of names) {
-      const key = name.toLowerCase();
-      const [mismatch] = await checkAllNotebookNames([notebookFiles(root, name)], services);
-      const signature = mismatch && (mismatch.unreadable ?? mismatch.differences.join('\n'));
-      if (!signature) {
-        warned.delete(key);
-      } else if (warned.get(key) !== signature) {
-        warned.set(key, signature);
-        mismatches.push(mismatch!);
-      }
-    }
-    const unreadable = mismatches.filter((m) => m.unreadable);
-    if (unreadable.length) {
-      warnUnreadable(unreadable, show);
-    }
-    const fixable = mismatches.filter((m) => !m.unreadable);
-    if (fixable.length) {
-      warnChanged(fixable);
-    }
-  };
-
-  const warnChanged = (mismatches: NamesMismatch[]) => {
-    logMismatches(mismatches);
-    const message =
-      mismatches.length === 1
-        ? `Notebook "${mismatches[0].files.name}" changed on disk: the names in ${mismatches[0].files.name}.yaml don't match its .py header: ${mismatches[0].differences.join('; ')}.`
-        : `${mismatches.length} notebooks changed on disk: the names in their <Name>.yaml don't match their .py header: ${mismatches.map((m) => m.files.name).join(', ')} (see the log).`;
-    const buttons = mismatches.length === 1 ? [USE_HEADER, USE_NAMES] : [USE_HEADER, USE_NAMES, 'Show Log'];
-    show('warning', message, buttons, async (choice) => {
-      if (choice === 'Show Log') {
-        getLogger().show();
-        return;
-      }
-      await runAsCommand(FIX_TITLE, async () => {
-        const { fixed, failed, unnamed } = await fixNames(mismatches, choice as NamesFix, services);
-        if (failed.length) {
-          show('warning', `${choice} didn't work for ${failed.map((f) => `"${f.name}"`).join(', ')}: ${failed.map((f) => f.reason).join(' ')}`, [], undefined, { logged: true });
-        }
-        if (unnamed.length) {
-          show('warning', unnamedMessage(unnamed), [], undefined, { logged: true });
-        }
-        const inStep = fixed.filter((name) => !unnamed.some((u) => u.name === name));
-        if (inStep.length) {
-          show('info', `${choice}: ${inStep.map((n) => `"${n}"`).join(', ')} ${inStep.length === 1 ? 'is' : 'are'} in step. Upload to apply any header change in Fabric.`);
-        }
-      });
-    });
-  };
-
-  const forget = (name: string) => warned.delete(name.toLowerCase());
-  inStepListeners.add(forget);
-
-  const watch = () => {
-    watcher?.dispose();
-    watcher = undefined;
-    const root = projectFolder();
-    if (!root) {
-      return;
-    }
-    const fsWatcher = createWatcher(new vscode.RelativePattern(root, `${SOURCE_DIR}/${NOTEBOOKS_DIR}/*/*.{py,yaml}`));
-    const subscriptions = [
-      fsWatcher.onDidChange(onChange),
-      fsWatcher.onDidCreate(onChange),
-      // A deleted .yaml no longer names what the header has; a deleted .py has no header to check.
-      fsWatcher.onDidDelete((uri) => uri.path.endsWith(PROPERTIES_EXTENSION) && onChange(uri)),
-    ];
-    watcher = { dispose: () => [...subscriptions, fsWatcher].forEach((d) => d.dispose()) };
-  };
-  watch();
-  const folders = vscode.workspace.onDidChangeWorkspaceFolders(watch);
-  return {
-    dispose: () => {
-      clearTimeout(timer);
-      waited?.();
-      folders.dispose();
-      watcher?.dispose();
-      own.dispose();
-      inStepListeners.delete(forget);
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------------------
 // Shared
-
-/**
- * Runs `task` in notebook `files`' queue (`notebookQueue`), with `services` whose items cache
- * it uses through the queue (`Unit.cache`), so a rename the cache sees meanwhile can't wait on it.
- */
-function inQueue<T>(files: NotebookFiles, what: string, services: NamesServices, task: (services: NamesServices, unit: Unit) => Promise<T>): Promise<T> {
-  return notebookQueue.run(files.name, what, (unit) => task({ ...services, cache: unit.cache(services.cache) }, unit));
-}
 
 /**
  * Applies `diff` to the notebook's header (`namesToHeader`), with `aligned` naming its current
@@ -796,7 +337,7 @@ async function applyNames(
   if ((await readText(files.py)) !== py) {
     throw new ActionNeededError(`${failure}: ${files.name}.py changed meanwhile. ${capitalize(retry)}.`);
   }
-  await services.notebookSettings.createFile();
+  await services.itemSettings.createFile();
   await writeNotebookPy(files, result.py);
   // Written back from the header: e.g. a workspace written as its label. Not over unsaved typing: its own save applies it.
   if (openDocument(files.properties)?.isDirty) {
@@ -857,103 +398,4 @@ function changedNames(files: NotebookFiles, old: string | undefined, saved: stri
     return { problem: `The names in ${files.name}.yaml weren't applied, so notebook "${files.name}" is unchanged: ${problems.join('; ')}.` };
   }
   return { diff };
-}
-
-/** A YAML file's content, or `undefined` if it isn't valid YAML (logged). */
-function safeParse(uri: vscode.Uri, text: string): unknown {
-  try {
-    return parseYamlText(uri, text).document.toJS() as unknown;
-  } catch (err) {
-    getLogger().debug(`Names in ${uri.path.split('/').pop()} not read: ${err instanceof Error ? err.message : String(err)}`);
-    return undefined;
-  }
-}
-
-/** Throws if any of `uris` has unsaved changes in an editor (writing it would overwrite them, or the disk isn't what's shown). */
-function checkSaved(uris: readonly vscode.Uri[], failure: string, retry: string): void {
-  const dirty = uris.find((uri) => openDocument(uri)?.isDirty);
-  if (dirty) {
-    throw new ActionNeededError(`${failure}: ${vscode.workspace.asRelativePath(dirty)} has unsaved changes. Save or revert it, then ${retry}.`);
-  }
-}
-
-type RefreshOutcome = 'listed' | 'recent' | 'failed';
-
-/** Refreshes the items cache quietly where names weren't found (`checkNotebookNames`' `refresh`), as `findNames` does. */
-async function refreshQuietly(cache: ItemsCache, refresh: Iterable<Refresh>): Promise<void> {
-  await refreshForNames(cache, [...new Set(refresh)]);
-}
-
-/** Refreshes the items cache quietly where names weren't found: those workspaces (at most once a minute each), or every one (unless listed less than a minute ago). */
-async function refreshForNames(cache: ItemsCache, refresh: readonly Refresh[]): Promise<Map<Refresh, RefreshOutcome>> {
-  const outcomes = new Map<Refresh, RefreshOutcome>();
-  if (refresh.includes('all')) {
-    try {
-      outcomes.set('all', (await cache.refresh()) ? 'listed' : 'recent');
-    } catch (err) {
-      getLogger().debug(`Items cache: not refreshed for names: ${err instanceof Error ? err.message : String(err)}`);
-      outcomes.set('all', 'failed');
-    }
-    return outcomes;
-  }
-  await Promise.all(refresh.map(async (id) => outcomes.set(id, await cache.refreshWorkspaceForMiss(id))));
-  return outcomes;
-}
-
-/** Each cached workspace's label (`workspaceLabels`), by lowercase ID. */
-function labelsOf(workspaces: readonly { workspace: { id: string; displayName: string } }[]): Map<string, string> {
-  return workspaceLabels(workspaces.map((w) => w.workspace));
-}
-
-/** What `findNames` says about how it used the items cache, after refreshing for names it didn't find. */
-function describeRefresh(outcomes: ReadonlyMap<Refresh, RefreshOutcome>, labels: ReadonlyMap<string, string>, allFound: boolean): string {
-  const named = (target: Refresh) => (target === 'all' ? 'your workspaces' : `workspace "${labels.get(target.toLowerCase()) ?? target}"`);
-  const groups = (outcome: RefreshOutcome) => [...outcomes].filter(([, o]) => o === outcome).map(([target]) => named(target));
-  const listed = groups('listed');
-  const parts = [
-    ...(listed.length ? [`after listing ${listed.join(' and ')} from Fabric again`] : []),
-    ...groups('recent').map((w) => `${w} ${w === 'your workspaces' ? 'were' : 'was'} listed from Fabric less than a minute ago, so not again`),
-    ...groups('failed').map((w) => `${w} couldn't be listed from Fabric (see the log)`),
-  ];
-  const hint = !allFound && listed.length < outcomes.size ? ' If it was just created, run "Fabric Supersat: Refresh Items Cache", then save again.' : '';
-  return `${allFound ? 'IDs from the items cache' : 'Looked up in the items cache'}${parts.length ? `, ${parts.join('; ')}` : ''}.${hint}`;
-}
-
-/**
- * Finds names in the items cache. Names not found are looked for again once, after refreshing (silently) the workspace they should be in (at most once a minute), or every
- * workspace if theirs isn't cached (unless all were listed less than a minute ago). `optional`
- * names that can't be found aren't problems. `source` says, for a message, whether the cache
- * was used as it was or after listing from Fabric, and why a workspace wasn't listed again.
- */
-async function findNames(
-  cache: ItemsCache,
-  wanted: readonly { ref: Parameters<typeof nameKey>[0]; type: string; optional?: boolean }[],
-): Promise<{ resolved: Map<string, ResolvedItem>; problems: string[]; source: string }> {
-  const lookAll = async () => {
-    const workspaces = await cache.workspaces();
-    return wanted.map((w) => ({ ...w, found: findByName(workspaces, w.ref, w.type) }));
-  };
-  let results = await lookAll();
-  const refresh = [...new Set(results.flatMap((r) => ('refresh' in r.found && r.found.refresh ? [r.found.refresh] : [])))];
-  let outcomes = new Map<Refresh, RefreshOutcome>();
-  if (refresh.length) {
-    outcomes = await refreshForNames(cache, refresh);
-    results = await lookAll();
-  }
-  const allFound = results.every((r) => 'item' in r.found || r.optional);
-  const source = describeRefresh(outcomes, labelsOf(await cache.cached()), allFound);
-  const resolved = new Map<string, ResolvedItem>();
-  const problems: string[] = [];
-  for (const { ref, type, optional, found } of results) {
-    if ('item' in found) {
-      resolved.set(nameKey(ref, type), found.item);
-    } else if (!optional) {
-      problems.push((found as Exclude<Lookup, { item: ResolvedItem }>).problem);
-    }
-  }
-  return { resolved, problems, source };
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

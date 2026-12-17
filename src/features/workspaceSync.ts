@@ -4,14 +4,15 @@ import type { FabricClient } from '../fabric/client';
 import { BULK_CONCURRENCY } from '../fabric/requestLimiter';
 import { listLocalNotebooks, notebookContentUris, type NotebookFiles, notebookFiles } from '../notebooks/files';
 import { WorkspaceFolders } from '../notebooks/folders';
-import type { NotebookSettings } from '../notebooks/notebookSettings';
-import { type ReferenceMapper, uploadChangesReferences } from '../notebooks/references';
+import type { ItemSettings } from '../items/itemSettings';
+import { type ReferenceMapper, type ReferenceSettings, uploadChangesReferences } from '../notebooks/references';
 import { addFolderPaths, fetchNotebookSources, type RemoteNotebook } from '../notebooks/remote';
 import { type BulkOptions, type BulkResult, deleteNotebooks, downloadNotebooks, planUploads, previewIdChanges, readNotebookContent, runUploads } from '../notebooks/transfer';
 import { registerCommand } from '../util/commands';
 import { isWarning } from '../util/errorFix';
 import { reportError } from '../util/errors';
 import { ask, notify } from '../util/notify';
+import { isInFolder } from '../util/uris';
 import { ensureLocalStateDir, localStateDir, requireProjectRoot } from '../util/localState';
 import { getLogger } from '../util/logger';
 import { withProgress } from '../util/progress';
@@ -39,12 +40,16 @@ import {
   type SyncPlan,
 } from '../workspace/sync';
 import type { Feature } from './feature';
-import { compareEnvironments, type EnvironmentComparison, planEnvironmentSync } from '../environments/compare';
-import { environmentFiles, listLocalEnvironments } from '../environments/files';
-import { deleteEnvironments, downloadEnvironments, planEnvironmentUploads, uploadEnvironments } from '../environments/transfer';
-import type { ItemKind } from '../items/kinds';
-import { offerToPublish, saveEnvironmentFiles } from './environments';
-import { deleteLocalEnvironment, openEnvironmentComparison, openPropertiesComparison as openEnvironmentProperties } from './environmentTools';
+import { ENVIRONMENT_KIND } from '../environments/transfer';
+import { DATAFLOW_KIND } from '../dataflows/transfer';
+import { ITEM_KINDS, type ItemKind, type ItemKindInfo, KINDS_BY_RANK, KINDS_LISTED } from '../items/kinds';
+import { comparePartsItems, type PartsComparison, planPartsSync } from '../items/parts/compare';
+import { listLocalPartsItems, type PartsItemFiles, partsItemFiles } from '../items/parts/files';
+import { deletePartsItems, downloadPartsItems, type PartsKind, planPartsUploads, type UploadTransform, uploadPartsItems } from '../items/parts/transfer';
+import { dataflowReferenceMapper, dataflowUploadTransform, reportKeptDataflowReferences } from './dataflowReferences';
+import { offerToPublish } from './environments';
+import { savePartsItemFiles } from './partsItems';
+import { deleteLocalPartsItem, openPartsComparison, openPartsPropertiesComparison } from './partsTools';
 import {
   askWriteReferences,
   closeNotebookEditors,
@@ -56,6 +61,7 @@ import {
   reportKeptReferences,
 } from './notebooks';
 import { resolveNameMismatches } from './notebookNames';
+import { resolveDataflowNameMismatches } from './dataflowNames';
 import { openDocument, saveNotebook } from './notebookSync';
 import {
   localNotebooks,
@@ -69,20 +75,21 @@ import {
 } from './workspaceTools';
 
 /**
- * "Sync Workspace": brings the selected workspace and `src/` (notebooks and environments)
- * into line, in the direction chosen. It fetches every notebook and environment from Fabric
- * (so it never acts on an out-of-date cache), compares each with its local files as the
- * compare commands do, and lists what would change, each with its diff a click away. Nothing
- * changes until you confirm; then it uploads, downloads and deletes with the same code as the
- * other commands. Each kind is compared, planned and run on its own (names are unique per kind).
+ * "Sync Workspace": brings the selected workspace and `src/` (every item kind: notebooks and
+ * environments) into line, in the direction chosen. It fetches every item from Fabric (so it
+ * never acts on an out-of-date cache), compares each with its local files as the compare
+ * commands do, and lists what would change, each with its diff a click away. Nothing changes
+ * until you confirm; then it uploads, downloads and deletes with the same code as the other
+ * commands. Each kind is compared, planned and run on its own (names are unique per kind), by
+ * its `SyncParticipant`; the flow here is the same for every kind.
  */
 export const workspaceSync: Feature = {
   name: 'workspaceSync',
-  activate(context, { fabric, workspace: selected, notebookSettings, items }) {
+  activate(context, { fabric, workspace: selected, itemSettings, items }) {
     context.subscriptions.push(
       registerCommand(Commands.syncWorkspace, 'Sync Workspace', async (direction?: unknown) => {
         try {
-          return await syncWorkspace(fabric, selected, notebookSettings, items, isDirection(direction) ? direction : undefined);
+          return await syncWorkspace(fabric, selected, itemSettings, items, isDirection(direction) ? direction : undefined);
         } catch (err) {
           await reportError('Sync Workspace', err);
           return undefined;
@@ -109,14 +116,90 @@ const ACTION_ICONS: Readonly<Record<SyncAction, string>> = {
   delete: '$(trash)',
 };
 
+// ---------------------------------------------------------------------------------------
+// The kinds' part in a sync
+
+/** What one sync run knows, shared by every kind's participant. */
+interface SyncContext {
+  readonly fabric: FabricClient;
+  readonly root: vscode.Uri;
+  readonly workspace: ResolvedWorkspace;
+  readonly direction: SyncDirection;
+  readonly items: ItemsCache;
+  readonly itemSettings: ItemSettings;
+  readonly settings: ReferenceSettings;
+  /** The items cache's refresh, started as the sync began. */
+  readonly refreshed: Promise<boolean>;
+}
+
+/** The changes picked, by kind. */
+type PickedChanges = Record<ItemKind, PlannedSyncChange[]>;
+
+/**
+ * One kind's part in a sync run (made fresh for each run, so it can keep what it fetched).
+ * The flow calls these in this order: `save` (uploading only), `beforeCompare`, `compare`,
+ * then for the changes picked `confirmNotes`, `prepareRun`, `run` (once or twice, see
+ * `orderSyncSteps`), `afterStep` for every other kind's step, and `finish`.
+ */
+interface SyncParticipant {
+  readonly info: ItemKindInfo;
+  /** Before each of its changes in the list of changes (e.g. `Environment: `); notebooks have none. */
+  readonly listPrefix: string;
+  /** Its local folders, for the confirmation of local deletes (e.g. `src/Environments/<Name>/`). */
+  readonly localFolders: string;
+  /** Saves its open files with unsaved changes, so what's uploaded is what's on screen. */
+  save(): Promise<void>;
+  /** Why a change can't be made safely now (unsaved changes), or `undefined`. */
+  unsavedReason(change: PlannedSyncChange): string | undefined;
+  /** Runs before anything is compared; `false` cancels the sync. */
+  beforeCompare?(): Promise<boolean>;
+  /** Fetches its items from Fabric and plans its changes; `cancelled` if stopped before every item was fetched. */
+  compare(options: { isCancelled: () => boolean; onProgress: (name: string, done: number, total: number) => void }): Promise<{ plan: SyncPlan; cancelled: boolean }>;
+  /** Opens a change's content diff, or (`properties`) its `<Name>.yaml` diff. */
+  openComparison(change: PlannedSyncChange, properties: boolean): Promise<void>;
+  /** Lines it adds to the confirmation. */
+  confirmNotes?(picked: PickedChanges): string[];
+  /** Runs once confirmed, before any change is made; `false` cancels the sync. */
+  prepareRun?(picked: PickedChanges): Promise<boolean>;
+  /** Makes some of its changes (see `runSync`). */
+  run(changes: readonly PlannedSyncChange[], options: BulkOptions): Promise<SyncResult>;
+  /** After another kind's step has run. */
+  afterStep?(kind: ItemKind, changes: readonly PlannedSyncChange[]): void;
+  /** Once the sync is done (or there was nothing to change), after its summary. */
+  finish?(): Promise<void> | void;
+}
+
+/**
+ * Each kind's participant: a kind can't be added without saying whether it has one. `undefined`
+ * leaves a kind out of Sync Workspace while it's being built.
+ */
+const PARTICIPANTS: Readonly<Record<ItemKind, ((context: SyncContext) => SyncParticipant) | undefined>> = {
+  notebook: notebookParticipant,
+  environment: environmentParticipant,
+  dataflow: (context) =>
+    partsParticipant(DATAFLOW_KIND, context, {
+      prepare: async ({ items, workspace, itemSettings, direction, refreshed }) => {
+        // Only an upload changes references; downloads compare the files as they are.
+        const mapper = direction === 'toWorkspace' ? dataflowReferenceMapper(items, workspace, await itemSettings.readDataflows(), refreshed) : undefined;
+        return mapper && { preview: dataflowUploadTransform(mapper, true), transform: dataflowUploadTransform(mapper), finish: () => reportKeptDataflowReferences(mapper, workspace) };
+      },
+      checkNames: ({ items, workspace }, dataflows, when) => resolveDataflowNameMismatches(dataflows, { cache: items, ownWorkspaceId: () => workspace.id }, when),
+    }),
+};
+
+/** The kinds Sync Workspace syncs, in `KINDS_LISTED` order. */
+const SYNCED_LISTED = KINDS_LISTED.filter((k) => PARTICIPANTS[k.kind]);
+/** The kinds Sync Workspace syncs, by rank (see `KINDS_BY_RANK`). */
+const SYNCED_BY_RANK = KINDS_BY_RANK.filter((k) => PARTICIPANTS[k.kind]);
+
 async function syncWorkspace(
   fabric: FabricClient,
   selected: WorkspaceService,
-  notebookSettings: NotebookSettings,
+  itemSettings: ItemSettings,
   items: ItemsCache,
   direction: SyncDirection | undefined,
-): Promise<(SyncResult & { environments: SyncResult }) | undefined> {
-  const root = requireProjectRoot('sync notebooks and environments in');
+): Promise<Partial<Record<ItemKind, SyncResult>> | undefined> {
+  const root = requireProjectRoot(`sync ${listOf(SYNCED_LISTED.map((k) => k.plural))} in`);
   const workspace = await selected.resolve();
   if (!workspace) {
     return undefined;
@@ -128,107 +211,66 @@ async function syncWorkspace(
   }
   // Before saving or fetching, so creating .fabric-supersat is asked about once.
   await ensureLocalStateDir(localStateDir(root));
-  await notebookSettings.createFile();
-  const settings = await notebookSettings.read();
+  await itemSettings.createFile();
+  const settings = await itemSettings.readNotebooks();
+  const context: SyncContext = { fabric, root, workspace, direction, items, itemSettings, settings, refreshed };
+  const participants = SYNCED_LISTED.map((k) => PARTICIPANTS[k.kind]!(context));
+  const of = (kind: ItemKind) => participants.find((p) => p.info.kind === kind)!;
 
-  // Uploading sends what's on screen, as Upload All does: open notebooks are saved first.
-  const notSaved = new Map<string, string>();
-  const environmentsNotSaved = new Map<string, string>();
+  // Uploading sends what's on screen, as Upload All does: open files are saved first.
   if (direction === 'toWorkspace') {
-    for (const files of await listLocalNotebooks(root)) {
-      try {
-        await saveNotebook(files);
-      } catch (err) {
-        notSaved.set(files.name.toLowerCase(), err instanceof Error ? err.message : String(err));
-      }
+    for (const participant of participants) {
+      await participant.save();
     }
-    for (const files of await listLocalEnvironments(root)) {
-      try {
-        await saveEnvironmentFiles([files]);
-      } catch (err) {
-        environmentsNotSaved.set(files.name.toLowerCase(), err instanceof Error ? err.message : String(err));
-      }
+  }
+  for (const participant of participants) {
+    if (participant.beforeCompare && !(await participant.beforeCompare())) {
+      notify('info', 'Sync Workspace cancelled. Nothing was changed.');
+      return undefined;
     }
   }
 
-  // Names that don't match their header: uploading, fixed (if you say so) before comparing, so
-  // the comparison and the upload see the fix; downloading, checked once the sync is done, since
-  // downloads write the names from Fabric's headers anyway.
-  const names = { cache: items, notebookSettings, ownWorkspaceId: () => workspace.id };
-  const checkNames = async (when: 'sync' | 'synced') =>
-    resolveNameMismatches((await listLocalNotebooks(root)).filter((f) => !notSaved.has(f.name.toLowerCase()) && !hasUnsavedChanges(f)), names, when);
-  if (direction === 'toWorkspace' && !(await checkNames('sync'))) {
-    notify('info', 'Sync Workspace cancelled. Nothing was changed.');
-    return undefined;
+  const plans = new Map<ItemKind, SyncPlan>();
+  for (const participant of participants) {
+    const { info } = participant;
+    const compared = await withCancellableProgress(`Comparing src/${info.sourceDir} with ${workspaceLabel(workspace)}`, (report, isCancelled) =>
+      participant.compare({ isCancelled, onProgress: (name, done, total) => report(`${done}/${total} fetched (${name})`) }),
+    );
+    if (compared.cancelled) {
+      notify('info', `Sync Workspace cancelled before every ${info.label} in ${workspaceLabel(workspace)} was fetched. Nothing was changed.`);
+      return undefined;
+    }
+    const plan = holdBackUnsaved(compared.plan, participant);
+    logPlan(workspace, plan, info);
+    plans.set(info.kind, plan);
   }
+  const planOf = (kind: ItemKind) => plans.get(kind)!;
 
-  const compared = await withCancellableProgress(`Comparing src/Notebooks with ${workspaceLabel(workspace)}`, (report, isCancelled) =>
-    compareForSync(fabric, root, workspace, direction, {
-      references: referenceComparer(items, workspace, settings, refreshed),
-      isCancelled,
-      onProgress: (name, done, total) => report(`${done}/${total} fetched (${name})`),
-    }),
-  );
-  if (compared.cancelled) {
-    const message = `Sync Workspace cancelled before every notebook in ${workspaceLabel(workspace)} was fetched. Nothing was changed.`;
-    notify('info', message);
-    return undefined;
-  }
-  const plan = holdBackUnsaved(root, compared.plan, notSaved);
-  logPlan(workspace, plan, 'notebook');
-
-  const environmentsCompared = await withCancellableProgress(`Comparing src/Environments with ${workspaceLabel(workspace)}`, (report, isCancelled) =>
-    compareEnvironments(fabric, root, workspace, {
-      concurrency: BULK_CONCURRENCY,
-      isCancelled,
-      onProgress: (name, done, total) => report(`${done}/${total} fetched (${name})`),
-    }),
-  );
-  if (environmentsCompared.cancelled) {
-    const message = `Sync Workspace cancelled before every environment in ${workspaceLabel(workspace)} was fetched. Nothing was changed.`;
-    notify('info', message);
-    return undefined;
-  }
-  const environmentPlan = holdBackUnsavedEnvironments(root, planEnvironmentSync(direction, environmentsCompared.comparisons), environmentsNotSaved);
-  logPlan(workspace, environmentPlan, 'environment');
-
-  if (!plan.changes.length && !environmentPlan.changes.length) {
-    const skipped = [...plan.skipped, ...environmentPlan.skipped];
+  if (participants.every((p) => !planOf(p.info.kind).changes.length)) {
+    const skipped = participants.flatMap((p) => planOf(p.info.kind).skipped);
     const message =
-      `src/ and ${workspaceLabel(workspace)} are already in sync: ${countOf(plan.same.length, 'notebook')} and ${countOf(environmentPlan.same.length, 'environment')} the same.` +
+      `src/ and ${workspaceLabel(workspace)} are already in sync: ${listOf(participants.map((p) => countOf(planOf(p.info.kind).same.length, p.info)))} the same.` +
       (skipped.length ? ` ${skipped.length} left alone: ${nameList(skipped.map((s) => s.name))} (see the log).` : '');
     notify('info', message);
-    if (direction === 'toLocal') {
-      await checkNames('synced');
+    for (const participant of participants) {
+      await participant.finish?.();
     }
     return undefined;
   }
-  const picked = await pickChanges(root, workspace, plan, compared.sources, environmentPlan, environmentsCompared.comparisons);
-  if (
-    !picked ||
-    (!picked.notebook.length && !picked.environment.length) ||
-    !(await confirmSync(workspace, plan, picked.notebook, direction === 'toWorkspace' && uploadChangesReferences(settings), environmentPlan, picked.environment))
-  ) {
+  const picked = await pickChanges(workspace, direction, participants, plans);
+  if (!picked || participants.every((p) => !picked[p.info.kind].length) || !(await confirmSync(workspace, direction, participants, plans, picked))) {
     return undefined;
+  }
+  for (const participant of participants) {
+    if (participant.prepareRun && !(await participant.prepareRun(picked))) {
+      return undefined;
+    }
   }
 
-  const references = direction === 'toWorkspace' && picked.notebook.length ? referenceMapper(items, workspace, settings, refreshed) : undefined;
-  // Environments are uploaded first, so notebooks can be pointed at the ones this sync creates.
-  references?.expect(
-    'Environment',
-    picked.environment.filter((c) => c.action === 'create').map((c) => c.name),
-  );
-  const writeReferences = references
-    ? await askWriteReferences(workspaceLabel(workspace), await withProgress('Checking lakehouse and environment IDs…', () => idChangingNotebooks(root, picked.notebook, references)))
-    : false;
-  if (writeReferences === undefined) {
-    return undefined;
-  }
-  const publishable: { id: string; name: string }[] = [];
-  const [result, environmentResult] = await vscode.window.withProgress(
+  const results = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Fabric: Syncing ${syncTitle(direction, workspaceLabel(workspace))}`, cancellable: true },
     async (progress, token) => {
-      const total = picked.notebook.length + picked.environment.length;
+      const total = participants.reduce((n, p) => n + picked[p.info.kind].length, 0);
       let offset = 0;
       const options = (): BulkOptions => {
         const base = offset;
@@ -237,52 +279,32 @@ async function syncWorkspace(
           onProgress: (name: string, done: number) => progress.report({ message: `${base + done}/${total} done (${name})`, increment: 100 / total }),
         };
       };
-      // Environment uploads, then notebook uploads and deletes, then environment deletes (see
+      // Uploads and downloads with the kinds others refer to first, then deletes in reverse (see
       // orderSyncSteps): a notebook is pointed at an environment this sync creates, and an
       // environment is deleted only once no notebook this sync changes uses it.
-      const results: Record<ItemKind, SyncResult> = { notebook: emptySyncResult(), environment: emptySyncResult() };
-      const steps = orderSyncSteps<ItemKind>([
-        ['environment', picked.environment],
-        ['notebook', picked.notebook],
-      ]);
+      const results = Object.fromEntries(SYNCED_LISTED.map((k) => [k.kind, emptySyncResult()])) as Record<ItemKind, SyncResult>;
+      const steps = orderSyncSteps<ItemKind>(SYNCED_BY_RANK.map((k) => [k.kind, picked[k.kind]] as const));
       for (const [index, step] of steps.entries()) {
         if (token.isCancellationRequested) {
           // The steps not started are counted as cancelled.
           steps.slice(index).forEach((s) => (results[s.kind].cancelled = true));
           break;
         }
-        if (step.kind === 'environment') {
-          const done = await runEnvironmentSync(fabric, root, workspace, direction, step.changes, environmentsCompared.comparisons, options());
-          publishable.push(...done.uploaded);
-          mergeSyncResult(results.environment, done);
-          if (step.changes.some((c) => c.action !== 'delete')) {
-            references?.refresh();
-          }
-        } else {
-          mergeSyncResult(
-            results.notebook,
-            await runSync(fabric, root, workspace, direction, step.changes, compared.sources, { references, writeReferences, names: items, ...options() }),
-          );
-        }
+        mergeSyncResult(results[step.kind], await of(step.kind).run(step.changes, options()));
+        participants.filter((p) => p.info.kind !== step.kind).forEach((p) => p.afterStep?.(step.kind, step.changes));
         offset += step.changes.length;
       }
-      return [results.notebook, results.environment] as const;
+      return results;
     },
   );
-  result.skipped.push(...plan.skipped);
-  environmentResult.skipped.push(...environmentPlan.skipped);
-  reportSync(workspace, direction, [
-    ['notebook', result],
-    ['environment', environmentResult],
-  ]);
-  reportKeptReferences(references, workspace);
-  if (publishable.length) {
-    offerToPublish(fabric, workspace, publishable, `Uploaded ${countOf(publishable.length, 'environment')} to ${workspaceLabel(workspace)}.`);
+  for (const participant of participants) {
+    results[participant.info.kind].skipped.push(...planOf(participant.info.kind).skipped);
   }
-  if (direction === 'toLocal') {
-    await checkNames('synced');
+  reportSync(workspace, direction, participants.map((p) => [p.info, results[p.info.kind]] as const));
+  for (const participant of participants) {
+    await participant.finish?.();
   }
-  return { ...result, environments: environmentResult };
+  return results;
 }
 
 function emptySyncResult(): SyncResult {
@@ -298,8 +320,19 @@ function mergeSyncResult(into: SyncResult, step: SyncResult): void {
   Object.assign(into.actions, step.actions);
 }
 
-function countOf(count: number, kind: string): string {
-  return `${count} ${kind}${count === 1 ? '' : 's'}`;
+/** E.g. `1 notebook`, `2 environments`. */
+function countOf(count: number, info: ItemKindInfo): string {
+  return `${count} ${count === 1 ? info.label : info.plural}`;
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function listOf(parts: readonly string[]): string {
+  return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** `notebook` → `Notebook`. */
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function syncTitle(direction: SyncDirection, workspaceName: string): string {
@@ -307,16 +340,18 @@ function syncTitle(direction: SyncDirection, workspaceName: string): string {
 }
 
 async function pickDirection(workspaceName: string): Promise<SyncDirection | undefined> {
+  const folders = listOf(SYNCED_LISTED.map((k) => `src/${k.sourceDir}`));
+  const kinds = listOf(SYNCED_LISTED.map((k) => k.plural));
   const picked = await vscode.window.showQuickPick(
     [
       {
-        label: `$(cloud-upload) Make ${workspaceName} match src/Notebooks and src/Environments`,
-        detail: `Uploads notebooks and environments that differ or are only local, and deletes those only in ${workspaceName}.`,
+        label: `$(cloud-upload) Make ${workspaceName} match ${folders}`,
+        detail: `Uploads ${kinds} that differ or are only local, and deletes those only in ${workspaceName}.`,
         direction: 'toWorkspace' as const,
       },
       {
-        label: `$(cloud-download) Make src/Notebooks and src/Environments match ${workspaceName}`,
-        detail: `Downloads notebooks and environments that differ or are only in ${workspaceName}, and deletes local ones that aren't in it.`,
+        label: `$(cloud-download) Make ${folders} match ${workspaceName}`,
+        detail: `Downloads ${kinds} that differ or are only in ${workspaceName}, and deletes local ones that aren't in it.`,
         direction: 'toLocal' as const,
       },
     ],
@@ -329,20 +364,15 @@ async function pickDirection(workspaceName: string): Promise<SyncDirection | und
 }
 
 /**
- * Notebooks that can't be synced safely right now, moved from `changes` to `skipped`: when
- * uploading, ones whose unsaved changes couldn't be saved; when changing local files, ones
+ * Changes that can't be made safely right now, moved from `changes` to `skipped`: when
+ * uploading, items whose unsaved changes couldn't be saved; when changing local files, items
  * with unsaved changes in an editor (they would be overwritten or deleted underneath it).
  */
-function holdBackUnsaved(root: vscode.Uri, plan: SyncPlan, notSaved: ReadonlyMap<string, string>): SyncPlan {
+function holdBackUnsaved(plan: SyncPlan, participant: SyncParticipant): SyncPlan {
   const changes: PlannedSyncChange[] = [];
   const skipped = [...plan.skipped];
   for (const change of plan.changes) {
-    const reason =
-      plan.direction === 'toWorkspace'
-        ? notSaved.get(change.name.toLowerCase())
-        : change.action !== 'create' && hasUnsavedChanges(notebookFiles(root, change.name))
-          ? 'it has unsaved changes. Save or revert them first'
-          : undefined;
+    const reason = participant.unsavedReason(change);
     if (reason) {
       skipped.push({ name: change.name, reason });
     } else {
@@ -352,36 +382,202 @@ function holdBackUnsaved(root: vscode.Uri, plan: SyncPlan, notSaved: ReadonlyMap
   return { ...plan, changes, skipped };
 }
 
-/** `holdBackUnsaved` for environments: those not saved before uploading, or with unsaved files before changing local ones. */
-function holdBackUnsavedEnvironments(root: vscode.Uri, plan: SyncPlan, notSaved: ReadonlyMap<string, string>): SyncPlan {
-  const changes: PlannedSyncChange[] = [];
-  const skipped = [...plan.skipped];
-  for (const change of plan.changes) {
-    const folder = `${environmentFiles(root, change.name).folder.toString()}/`;
-    const reason =
-      plan.direction === 'toWorkspace'
-        ? notSaved.get(change.name.toLowerCase())
-        : change.action !== 'create' && vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.toString().startsWith(folder))
-          ? 'it has unsaved changes. Save or revert them first'
-          : undefined;
-    if (reason) {
-      skipped.push({ name: change.name, reason });
-    } else {
-      changes.push(change);
+const UNSAVED = 'it has unsaved changes. Save or revert them first';
+
+/** Saves each item's open files with `save`, remembering (by lowercase name) why any couldn't be. */
+async function saveEach<T extends { name: string }>(items: readonly T[], save: (item: T) => Promise<void>): Promise<Map<string, string>> {
+  const notSaved = new Map<string, string>();
+  for (const item of items) {
+    try {
+      await save(item);
+    } catch (err) {
+      notSaved.set(item.name.toLowerCase(), err instanceof Error ? err.message : String(err));
     }
   }
-  return { ...plan, changes, skipped };
+  return notSaved;
+}
+
+/** `unsavedReason` from the items not saved before uploading, or (changing local files) whether one has unsaved changes. */
+function unsavedReason(direction: SyncDirection, notSaved: ReadonlyMap<string, string>, change: PlannedSyncChange, isDirty: () => boolean): string | undefined {
+  if (direction === 'toWorkspace') {
+    return notSaved.get(change.name.toLowerCase());
+  }
+  return change.action !== 'create' && isDirty() ? UNSAVED : undefined;
+}
+
+/** Notebooks: their names checked against their headers, references pointed at the workspace's items on upload. */
+function notebookParticipant(context: SyncContext): SyncParticipant {
+  const { fabric, root, workspace, direction, items, itemSettings, settings, refreshed } = context;
+  let notSaved = new Map<string, string>();
+  let sources: RemoteNotebook[] = [];
+  let references: ReferenceMapper | undefined;
+  let writeReferences = false;
+  // Names that don't match their header: uploading, fixed (if you say so) before comparing, so
+  // the comparison and the upload see the fix; downloading, checked once the sync is done, since
+  // downloads write the names from Fabric's headers anyway.
+  const names = { cache: items, itemSettings, ownWorkspaceId: () => workspace.id };
+  const checkNames = async (when: 'sync' | 'synced') =>
+    resolveNameMismatches((await listLocalNotebooks(root)).filter((f) => !notSaved.has(f.name.toLowerCase()) && !hasUnsavedChanges(f)), names, when);
+  return {
+    info: ITEM_KINDS.notebook,
+    listPrefix: '',
+    localFolders: 'src/Notebooks/<Name>/, .fabric-supersat/Notebooks/<Name>/',
+    save: async () => {
+      notSaved = await saveEach(await listLocalNotebooks(root), saveNotebook);
+    },
+    unsavedReason: (change) => unsavedReason(direction, notSaved, change, () => hasUnsavedChanges(notebookFiles(root, change.name))),
+    beforeCompare: async () => direction !== 'toWorkspace' || (await checkNames('sync')),
+    compare: async ({ isCancelled, onProgress }) => {
+      const compared = await compareForSync(fabric, root, workspace, direction, {
+        references: referenceComparer(items, workspace, settings, refreshed),
+        isCancelled,
+        onProgress,
+      });
+      sources = compared.sources;
+      return compared;
+    },
+    openComparison: async (change, properties) => {
+      const remote = sources.find((s) => s.notebook.displayName.toLowerCase() === change.name.toLowerCase());
+      await (properties
+        ? openPropertiesComparison(root, workspace, remoteDocuments, change.name, remote)
+        : // The content diff, even for a notebook whose content is the same (the other button shows its properties).
+          openComparison({ label: '', name: change.name, status: change.status, remote }, root, workspace, remoteDocuments));
+    },
+    confirmNotes: (picked) => (direction === 'toWorkspace' && uploadChangesReferences(settings) && picked.notebook.length ? [REFERENCES_NOTE] : []),
+    prepareRun: async (picked) => {
+      if (direction !== 'toWorkspace' || !picked.notebook.length) {
+        return true;
+      }
+      const mapper = referenceMapper(items, workspace, settings, refreshed);
+      references = mapper;
+      // Environments are uploaded first, so notebooks can be pointed at the ones this sync creates.
+      mapper?.expect(
+        'Environment',
+        picked.environment.filter((c) => c.action === 'create').map((c) => c.name),
+      );
+      const write = mapper
+        ? await askWriteReferences(workspaceLabel(workspace), await withProgress('Checking lakehouse and environment IDs…', () => idChangingNotebooks(root, picked.notebook, mapper)))
+        : false;
+      if (write === undefined) {
+        return false;
+      }
+      writeReferences = write;
+      return true;
+    },
+    run: (changes, options) => runSync(fabric, root, workspace, direction, changes, sources, { references, writeReferences, names: items, ...options }),
+    afterStep: (_kind, changes) => {
+      // Items it refers to were created or changed: look them up again.
+      if (changes.some((c) => c.action !== 'delete')) {
+        references?.refresh();
+      }
+    },
+    finish: async () => {
+      reportKeptReferences(references, workspace);
+      if (direction === 'toLocal') {
+        await checkNames('synced');
+      }
+    },
+  };
+}
+
+/** Environments: uploaded to their saved state in Fabric, offered for publishing afterwards. */
+/** What a parts-as-files kind adds to its Sync Workspace participant. */
+interface PartsSyncOptions {
+  /** A line for the confirmation when it uploads (e.g. that the upload still needs publishing). */
+  uploadNote?: string;
+  /** Once the sync is done, with the items it uploaded (those Fabric gave an ID for). */
+  finish?(uploaded: readonly { id: string; name: string }[]): void;
+  /**
+   * What uploads to the workspace send (e.g. dataflows' references pointed at its items): items
+   * are compared by `preview` and uploaded with `transform`; `finish` runs after the sync.
+   */
+  prepare?(context: SyncContext): Promise<{ preview: UploadTransform; transform: UploadTransform; finish(): void } | undefined>;
+  /**
+   * Checks the names in the items' `<Name>.yaml` against their content (see `namesSync.ts`):
+   * before comparing when uploading (`'sync'`, whether to go on), and once the sync is done when
+   * downloading (`'synced'`). Downloads also write the names (`PartsKind.writeNames`).
+   */
+  checkNames?(context: SyncContext, items: readonly PartsItemFiles[], when: 'sync' | 'synced'): Promise<boolean>;
+}
+
+/** A parts-as-files kind's participant (environments, dataflows): the same for every such kind, but for `options`. */
+function partsParticipant(kind: PartsKind, context: SyncContext, options: PartsSyncOptions = {}): SyncParticipant {
+  const { fabric, root, workspace, direction } = context;
+  const info = ITEM_KINDS[kind.spec.kind];
+  let notSaved = new Map<string, string>();
+  let comparisons: PartsComparison[] = [];
+  const uploaded: { id: string; name: string }[] = [];
+  let prepared: Awaited<ReturnType<NonNullable<PartsSyncOptions['prepare']>>>;
+  const isDirty = (name: string) => {
+    const folder = partsItemFiles(info.kind, root, name).folder;
+    return vscode.workspace.textDocuments.some((d) => d.isDirty && isInFolder(folder, d.uri));
+  };
+  const checkNames = async (when: 'sync' | 'synced') =>
+    !options.checkNames ||
+    options.checkNames(
+      context,
+      (await listLocalPartsItems(info.kind, root)).filter((f) => !notSaved.has(f.name.toLowerCase()) && !isDirty(f.name)),
+      when,
+    );
+  return {
+    info,
+    listPrefix: `${capitalized(info.label)}: `,
+    localFolders: `src/${info.sourceDir}/<Name>/`,
+    save: async () => {
+      notSaved = await saveEach(await listLocalPartsItems(info.kind, root), (files) => savePartsItemFiles([files]));
+    },
+    unsavedReason: (change) => unsavedReason(direction, notSaved, change, () => isDirty(change.name)),
+    beforeCompare: async () => direction !== 'toWorkspace' || (await checkNames('sync')),
+    compare: async ({ isCancelled, onProgress }) => {
+      prepared = await options.prepare?.(context);
+      const compared = await comparePartsItems(kind, fabric, root, workspace, { concurrency: BULK_CONCURRENCY, isCancelled, onProgress, sent: prepared?.preview });
+      comparisons = compared.comparisons;
+      return { plan: planPartsSync(direction, compared.comparisons), cancelled: compared.cancelled };
+    },
+    openComparison: async (change, properties) => {
+      const comparison = comparisons.find((c) => c.name.toLowerCase() === change.name.toLowerCase()) ?? { name: change.name, status: change.status };
+      // The content comparison even for an item whose content is the same: its properties have their own button.
+      await (properties
+        ? openPartsPropertiesComparison(kind, root, workspace, comparison)
+        : openPartsComparison(kind, root, workspace, comparison.status === 'Same' ? { ...comparison, status: 'Different' } : comparison));
+    },
+    confirmNotes: (picked) => (options.uploadNote && direction === 'toWorkspace' && picked[info.kind].some((c) => c.action !== 'delete') ? [options.uploadNote] : []),
+    run: async (changes, bulk) => {
+      const done = await runPartsSync(kind, fabric, root, workspace, direction, changes, comparisons, bulk, prepared?.transform, context.items);
+      uploaded.push(...done.uploaded);
+      return done;
+    },
+    finish: async () => {
+      prepared?.finish();
+      options.finish?.(uploaded);
+      if (direction === 'toLocal') {
+        await checkNames('synced');
+      }
+    },
+  };
+}
+
+function environmentParticipant(context: SyncContext): SyncParticipant {
+  const { fabric, workspace } = context;
+  return partsParticipant(ENVIRONMENT_KIND, context, {
+    uploadNote: 'Environments are uploaded to their saved state in Fabric: they take effect once published (offered afterwards).',
+    finish: (uploaded) => {
+      if (uploaded.length) {
+        offerToPublish(fabric, workspace, uploaded, `Uploaded ${countOf(uploaded.length, ITEM_KINDS.environment)} to ${workspaceLabel(workspace)}.`);
+      }
+    },
+  });
 }
 
 function hasUnsavedChanges(files: NotebookFiles): boolean {
   return [...notebookContentUris(files), files.ipynb, files.localIpynb, files.properties].some((uri) => openDocument(uri)?.isDirty);
 }
 
-function logPlan(workspace: ResolvedWorkspace, plan: SyncPlan, kind: ItemKind): void {
+function logPlan(workspace: ResolvedWorkspace, plan: SyncPlan, info: ItemKindInfo): void {
   const log = getLogger();
   const labels = SYNC_ACTION_LABELS[plan.direction];
   log.info(
-    `Sync Workspace (${syncTitle(plan.direction, workspaceLabel(workspace))}), ${kind}s: ${plan.changes.length} to change, ${plan.same.length} the same, ${plan.skipped.length} left alone`,
+    `Sync Workspace (${syncTitle(plan.direction, workspaceLabel(workspace))}), ${info.plural}: ${plan.changes.length} to change, ${plan.same.length} the same, ${plan.skipped.length} left alone`,
   );
   plan.changes.forEach((c) =>
     log.info(`  ${c.name}: ${c.status}${c.properties ? ` (${propertyNote(c)})` : ''}${c.note ? ` [${c.note}]` : ''} → ${labels[c.action]}`),
@@ -480,48 +676,41 @@ function propertyNote(change: PlannedSyncChange): string {
 // Picking and confirming
 
 interface SyncItem extends vscode.QuickPickItem {
-  itemKind: ItemKind;
+  participant: SyncParticipant;
   change: PlannedSyncChange;
 }
 
-/** The changes picked, by kind. */
-type PickedChanges = Record<ItemKind, PlannedSyncChange[]>;
-
 /**
- * Lists the changes (notebooks, then environments), all ticked, for the user to untick any to
- * leave alone. Each has a button that opens its comparison (Fabric on the left), as in the
- * compare commands.
+ * Lists the changes (each kind's, in `SYNCED_LISTED` order; none for other kinds), all ticked, for the user to untick
+ * any to leave alone. Each has a button that opens its comparison (Fabric on the left), as in
+ * the compare commands.
  */
 function pickChanges(
-  root: vscode.Uri,
   workspace: ResolvedWorkspace,
-  plan: SyncPlan,
-  sources: readonly RemoteNotebook[],
-  environmentPlan: SyncPlan,
-  environments: readonly EnvironmentComparison[],
+  direction: SyncDirection,
+  participants: readonly SyncParticipant[],
+  plans: ReadonlyMap<ItemKind, SyncPlan>,
 ): Promise<PickedChanges | undefined> {
-  const labels = SYNC_ACTION_LABELS[plan.direction];
+  const labels = SYNC_ACTION_LABELS[direction];
   const compareButton: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('git-compare'), tooltip: 'Open the comparison' };
-  const sourceOf = (name: string) => sources.find((s) => s.notebook.displayName.toLowerCase() === name.toLowerCase());
-  const environmentOf = (name: string) => environments.find((c) => c.name.toLowerCase() === name.toLowerCase());
-  const toItem = (kind: ItemKind) => (change: PlannedSyncChange): SyncItem => ({
+  const toItem = (participant: SyncParticipant) => (change: PlannedSyncChange): SyncItem => ({
     label: `${ACTION_ICONS[change.action]} ${change.name}`,
-    description: `${kind === 'environment' ? 'Environment: ' : ''}${labels[change.action]} (${change.status}${change.status === 'Same' && change.note ? ` · ${change.note}` : ''}${change.properties ? `; ${propertyNote(change)}` : ''})`,
+    description: `${participant.listPrefix}${labels[change.action]} (${change.status}${change.status === 'Same' && change.note ? ` · ${change.note}` : ''}${change.properties ? `; ${propertyNote(change)}` : ''})`,
     // How its lakehouses and environment differ, on a line of its own.
     ...(change.status === 'Different' && change.note ? { detail: change.note } : {}),
     buttons: change.properties ? [compareButton, PROPERTIES_BUTTON] : [compareButton],
-    itemKind: kind,
+    participant,
     change,
   });
-  const items: SyncItem[] = [...plan.changes.map(toItem('notebook')), ...environmentPlan.changes.map(toItem('environment'))];
-  const changeCount = plan.changes.length + environmentPlan.changes.length;
-  const same = plan.same.length + environmentPlan.same.length;
-  const skipped = plan.skipped.length + environmentPlan.skipped.length;
+  const planOf = (p: SyncParticipant) => plans.get(p.info.kind)!;
+  const items: SyncItem[] = participants.flatMap((p) => planOf(p).changes.map(toItem(p)));
+  const same = participants.reduce((n, p) => n + planOf(p).same.length, 0);
+  const skipped = participants.reduce((n, p) => n + planOf(p).skipped.length, 0);
   const picker = vscode.window.createQuickPick<SyncItem>();
-  picker.title = `Fabric: Sync Workspace (${syncTitle(plan.direction, workspaceLabel(workspace))})`;
+  picker.title = `Fabric: Sync Workspace (${syncTitle(direction, workspaceLabel(workspace))})`;
   picker.placeholder =
     [
-      `${changeCount} to change`,
+      `${items.length} to change`,
       same ? `${same} the same` : '',
       skipped ? `${skipped} left alone (not supported, not fetched or unsaved)` : '',
     ]
@@ -535,26 +724,15 @@ function pickChanges(
   return new Promise((resolve) => {
     let accepted = false;
     picker.onDidTriggerItemButton(({ item, button }) => {
-      if (item.itemKind === 'environment') {
-        const comparison = environmentOf(item.change.name) ?? { name: item.change.name, status: item.change.status };
-        // The content comparison even for an environment whose content is the same: its properties have their own button.
-        void (button === PROPERTIES_BUTTON
-          ? openEnvironmentProperties(root, workspace, comparison)
-          : openEnvironmentComparison(root, workspace, comparison.status === 'Same' ? { ...comparison, status: 'Different' } : comparison));
-        return;
-      }
-      const remote = sourceOf(item.change.name);
-      void (button === PROPERTIES_BUTTON
-        ? openPropertiesComparison(root, workspace, remoteDocuments, item.change.name, remote)
-        : // The content diff, even for a notebook whose content is the same (the other button shows its properties).
-          openComparison({ label: '', name: item.change.name, status: item.change.status, remote }, root, workspace, remoteDocuments));
+      void item.participant.openComparison(item.change, button === PROPERTIES_BUTTON);
     });
     picker.onDidAccept(() => {
       accepted = true;
-      resolve({
-        notebook: picker.selectedItems.filter((i) => i.itemKind === 'notebook').map((i) => i.change),
-        environment: picker.selectedItems.filter((i) => i.itemKind === 'environment').map((i) => i.change),
-      });
+      resolve(
+        Object.fromEntries(
+          KINDS_LISTED.map((k) => [k.kind, picker.selectedItems.filter((i) => i.participant.info.kind === k.kind).map((i) => i.change)]),
+        ) as PickedChanges,
+      );
       picker.hide();
     });
     picker.onDidHide(() => {
@@ -569,44 +747,41 @@ function pickChanges(
 
 async function confirmSync(
   workspace: ResolvedWorkspace,
-  plan: SyncPlan,
-  picked: readonly PlannedSyncChange[],
-  changesReferences: boolean,
-  environmentPlan: SyncPlan,
-  pickedEnvironments: readonly PlannedSyncChange[],
+  direction: SyncDirection,
+  participants: readonly SyncParticipant[],
+  plans: ReadonlyMap<ItemKind, SyncPlan>,
+  picked: PickedChanges,
 ): Promise<boolean> {
-  const labels = SYNC_ACTION_LABELS[plan.direction];
+  const labels = SYNC_ACTION_LABELS[direction];
   const byAction = (changes: readonly PlannedSyncChange[], prefix: string) =>
     SYNC_ACTION_ORDER.map((action) => [action, changes.filter((c) => c.action === action).map((c) => c.name)] as const)
       .filter(([, names]) => names.length)
       .map(([action, names]) => `${prefix}${labels[action]} ${names.length}: ${nameList(names)}.`);
-  const all = [...picked, ...pickedEnvironments];
+  // Each kind's changes, headed by the kind unless they're notebooks' alone (the kind without a list prefix).
+  const othersPicked = (p: SyncParticipant) => participants.some((o) => o !== p && picked[o.info.kind].length);
+  const all = participants.flatMap((p) => picked[p.info.kind]);
   const deletes = all.some((c) => c.action === 'delete');
-  const toWorkspace = plan.direction === 'toWorkspace';
-  const skipped = [...plan.skipped, ...environmentPlan.skipped];
+  const toWorkspace = direction === 'toWorkspace';
+  const skipped = participants.flatMap((p) => plans.get(p.info.kind)!.skipped);
   const button = 'Sync';
   const choice = await ask('warning',
     toWorkspace ? `Make ${workspaceLabel(workspace)} match src/?` : `Make src/ match ${workspaceLabel(workspace)}?`,
     {
       modal: true,
       detail: [
-        ...byAction(picked, pickedEnvironments.length ? 'Notebooks: ' : ''),
-        ...byAction(pickedEnvironments, 'Environments: '),
+        ...participants.flatMap((p) => byAction(picked[p.info.kind], p.listPrefix || othersPicked(p) ? `${capitalized(p.info.plural)}: ` : '')),
         !all.some((c) => c.action === 'overwrite')
           ? ''
           : toWorkspace
-            ? `Changes made in ${workspaceLabel(workspace)} to the notebooks and environments overwritten are lost.`
+            ? `Changes made in ${workspaceLabel(workspace)} to the ${listOf(participants.map((p) => p.info.plural))} overwritten are lost.`
             : "Replaced local files lose changes you haven't uploaded. Source control can restore committed files.",
         deletes
           ? toWorkspace
             ? `Deleted in ${workspaceLabel(workspace)} for everyone using it. Fabric keeps them in the workspace's recycle bin only if it has one turned on.`
-            : 'Deleted local files (src/Notebooks/<Name>/, .fabric-supersat/Notebooks/<Name>/, src/Environments/<Name>/) are moved to the trash where possible.'
+            : `Deleted local files (${participants.map((p) => p.localFolders).join(', ')}) are moved to the trash where possible.`
           : '',
-        toWorkspace && pickedEnvironments.some((c) => c.action !== 'delete')
-          ? 'Environments are uploaded to their saved state in Fabric: they take effect once published (offered afterwards).'
-          : '',
+        ...participants.flatMap((p) => p.confirmNotes?.(picked) ?? []),
         skipped.length ? `Left alone: ${nameList(skipped.map((s) => s.name))} (see the log for why).` : '',
-        toWorkspace && changesReferences && picked.length ? REFERENCES_NOTE : '',
       ]
         .filter(Boolean)
         .join('\n\n'),
@@ -620,7 +795,7 @@ async function confirmSync(
 // Running
 
 export interface SyncResult extends BulkResult {
-  /** What was done to each notebook in `done`. */
+  /** What was done to each item in `done`. */
   actions: Record<string, SyncAction>;
 }
 
@@ -653,63 +828,38 @@ async function idChangingNotebooks(root: vscode.Uri, changes: readonly PlannedSy
   return names;
 }
 
+/** How one kind makes each part of its planned changes; each gets the changes for it, and runs them all (one failure doesn't stop the rest). */
+interface ChangeRunners {
+  /** Uploads (overwrite, create, properties). */
+  upload(changes: readonly PlannedSyncChange[], options: BulkOptions): Promise<BulkResult>;
+  deleteInFabric(changes: readonly PlannedSyncChange[], options: BulkOptions): Promise<BulkResult>;
+  /** Downloads (overwrite, create, properties). */
+  download(changes: readonly PlannedSyncChange[], options: BulkOptions): Promise<BulkResult>;
+  /** Deletes the items' local files. */
+  deleteLocal(changes: readonly PlannedSyncChange[], options: BulkOptions): Promise<BulkResult>;
+}
+
 /**
- * Makes the planned changes: uploads (overwrite, create, properties) then deletes in Fabric, or
- * downloads (overwrite, create, properties) then deletes local files. Properties are brought
- * into line by uploading (which sets `<Name>.yaml`'s description and folder in Fabric) or
- * downloading (which writes Fabric's into `<Name>.yaml`) the notebook. Downloads and uploads are
- * recorded in the history, sync state and notebook cache as the other commands record them.
- * One failure doesn't stop the rest; cancelling stops what hasn't started.
+ * Makes planned changes of one kind, the same way for every kind: uploads then deletes in
+ * Fabric, or downloads then deletes local files; deletes only if the transfers weren't
+ * cancelled. Both count toward one progress total. Properties are brought into line by
+ * uploading (which sets `<Name>.yaml`'s description and folder in Fabric) or downloading
+ * (which writes Fabric's into `<Name>.yaml`) the item.
  */
-export async function runSync(
-  fabric: FabricClient,
-  root: vscode.Uri,
-  workspace: { id: string; name: string },
-  direction: SyncDirection,
-  changes: readonly PlannedSyncChange[],
-  sources: readonly RemoteNotebook[],
-  options: RunSyncOptions = {},
-): Promise<SyncResult> {
+async function runChanges(direction: SyncDirection, changes: readonly PlannedSyncChange[], options: BulkOptions, runners: ChangeRunners): Promise<SyncResult> {
   const transfers = changes.filter((c) => c.action !== 'delete');
   const deletes = changes.filter((c) => c.action === 'delete');
-  const total = changes.length;
-  // Both steps count towards one progress total.
   const step = (offset: number): BulkOptions => ({
     isCancelled: options.isCancelled,
     concurrency: options.concurrency ?? BULK_CONCURRENCY,
-    onProgress: (name, done) => options.onProgress?.(name, offset + done, total),
+    onProgress: (name, done) => options.onProgress?.(name, offset + done, changes.length),
   });
-  const notebookOf = (name: string) => sources.find((s) => s.notebook.displayName.toLowerCase() === name.toLowerCase())?.notebook;
   const results: BulkResult[] = [];
-
-  if (direction === 'toWorkspace') {
-    const plan = await planUploads(fabric, workspace.id, transfers.map((c) => notebookFiles(root, c.name)));
-    const uploaded = await runUploads(fabric, workspace.id, plan.uploads, {
-      ...step(0),
-      references: options.references,
-      writeReferences: options.writeReferences,
-      workspaceName: workspace.name,
-      names: options.names,
-    });
-    uploaded.skipped.push(...plan.skipped);
-    results.push(uploaded);
-    if (deletes.length && !uploaded.cancelled) {
-      const notebooks = deletes.map((c) => notebookOf(c.name)).filter((n) => n !== undefined);
-      results.push(await deleteNotebooks(fabric, workspace.id, notebooks, { ...step(transfers.length), root, workspaceName: workspace.name }));
-    }
-  } else {
-    const notebooks = transfers.map((c) => notebookOf(c.name)).filter((n) => n !== undefined);
-    const downloaded = await downloadNotebooks(fabric, root, workspace.id, notebooks, true, {
-      ...step(0),
-      workspaceName: workspace.name,
-      names: options.names,
-    });
-    results.push(downloaded);
-    if (deletes.length && !downloaded.cancelled) {
-      results.push(await deleteLocal(fabric, root, workspace, deletes, step(transfers.length)));
-    }
+  const transferred = await (direction === 'toWorkspace' ? runners.upload : runners.download)(transfers, step(0));
+  results.push(transferred);
+  if (deletes.length && !transferred.cancelled) {
+    results.push(await (direction === 'toWorkspace' ? runners.deleteInFabric : runners.deleteLocal)(deletes, step(transfers.length)));
   }
-
   const result: SyncResult = { done: [], skipped: [], failed: [], cancelled: false, actions: {} };
   for (const r of results) {
     result.done.push(...r.done);
@@ -728,14 +878,8 @@ export async function runSync(
   return result;
 }
 
-/** Deletes local notebooks one at a time, closing their editors first; one failure doesn't stop the rest. */
-async function deleteLocal(
-  fabric: FabricClient,
-  root: vscode.Uri,
-  workspace: { id: string; name: string },
-  deletes: readonly PlannedSyncChange[],
-  options: BulkOptions,
-): Promise<BulkResult> {
+/** Deletes items' local files one at a time with `remove`; one failure doesn't stop the rest. */
+async function deleteEachLocally(deletes: readonly PlannedSyncChange[], options: BulkOptions, remove: (name: string) => Promise<void>): Promise<BulkResult> {
   const result: BulkResult = { done: [], skipped: [], failed: [], cancelled: false };
   let done = 0;
   for (const { name } of deletes) {
@@ -743,10 +887,8 @@ async function deleteLocal(
       result.cancelled = true;
       break;
     }
-    const files = notebookFiles(root, name);
     try {
-      await closeNotebookEditors(files);
-      await deleteNotebook(fabric, files, workspace, undefined, 'Local Only');
+      await remove(name);
       result.done.push(name);
     } catch (err) {
       result[isWarning(err) ? 'skipped' : 'failed'].push({ name, reason: err instanceof Error ? err.message : String(err) });
@@ -757,92 +899,108 @@ async function deleteLocal(
 }
 
 /**
- * Makes the planned environment changes, as `runSync` does for notebooks: uploads (overwrite,
- * create, properties) then deletes in Fabric, or downloads then deletes local folders.
- * Uploaded environments go to their saved state in Fabric; `uploaded` lists them for publishing.
+ * Makes the planned notebook changes (see `runChanges`). Downloads and uploads are recorded in
+ * the history, sync state and notebook cache as the other commands record them; local deletes
+ * close the notebooks' editors first.
  */
-export async function runEnvironmentSync(
+export function runSync(
   fabric: FabricClient,
   root: vscode.Uri,
   workspace: { id: string; name: string },
   direction: SyncDirection,
   changes: readonly PlannedSyncChange[],
-  comparisons: readonly EnvironmentComparison[],
+  sources: readonly RemoteNotebook[],
+  options: RunSyncOptions = {},
+): Promise<SyncResult> {
+  const notebookOf = (name: string) => sources.find((s) => s.notebook.displayName.toLowerCase() === name.toLowerCase())?.notebook;
+  const notebooksOf = (changes: readonly PlannedSyncChange[]) => changes.map((c) => notebookOf(c.name)).filter((n) => n !== undefined);
+  return runChanges(direction, changes, options, {
+    upload: async (transfers, step) => {
+      const plan = await planUploads(fabric, workspace.id, transfers.map((c) => notebookFiles(root, c.name)));
+      const uploaded = await runUploads(fabric, workspace.id, plan.uploads, {
+        ...step,
+        references: options.references,
+        writeReferences: options.writeReferences,
+        workspaceName: workspace.name,
+        names: options.names,
+      });
+      uploaded.skipped.push(...plan.skipped);
+      return uploaded;
+    },
+    deleteInFabric: (deletes, step) => deleteNotebooks(fabric, workspace.id, notebooksOf(deletes), { ...step, root, workspaceName: workspace.name }),
+    download: (transfers, step) => downloadNotebooks(fabric, root, workspace.id, notebooksOf(transfers), true, { ...step, workspaceName: workspace.name, names: options.names }),
+    deleteLocal: (deletes, step) =>
+      deleteEachLocally(deletes, step, async (name) => {
+        const files = notebookFiles(root, name);
+        await closeNotebookEditors(files);
+        await deleteNotebook(fabric, files, workspace, undefined, 'Local Only');
+      }),
+  });
+}
+
+/**
+ * Makes some of a parts-as-files kind's planned changes (see `runChanges`): uploads (planned
+ * again, from the files as they are now), downloads, and deletes in Fabric or locally. Returns
+ * what was done, with the items uploaded.
+ */
+export async function runPartsSync(
+  kind: PartsKind,
+  fabric: FabricClient,
+  root: vscode.Uri,
+  workspace: { id: string; name: string },
+  direction: SyncDirection,
+  changes: readonly PlannedSyncChange[],
+  comparisons: readonly PartsComparison[],
+  options: BulkOptions = {},
+  transform?: UploadTransform,
+  names?: NameLookup,
+): Promise<SyncResult & { uploaded: { id: string; name: string }[] }> {
+  const filesOf = (name: string) => partsItemFiles(kind.spec.kind, root, name);
+  const remoteOf = (changes: readonly PlannedSyncChange[]) =>
+    changes.map((c) => comparisons.find((e) => e.name.toLowerCase() === c.name.toLowerCase())?.source?.item).filter((e) => e !== undefined);
+  const uploaded: { id: string; name: string }[] = [];
+  const result = await runChanges(direction, changes, options, {
+    upload: async (transfers, step) => {
+      const plan = await planPartsUploads(kind, fabric, workspace.id, transfers.map((c) => filesOf(c.name)), transform);
+      const sent = await uploadPartsItems(kind, fabric, workspace.id, plan.uploads, { ...step, workspaceName: workspace.name });
+      sent.skipped.push(...plan.skipped);
+      sent.ids.forEach((id, name) => uploaded.push({ id, name }));
+      return sent;
+    },
+    deleteInFabric: (deletes, step) => deletePartsItems(kind, fabric, workspace.id, remoteOf(deletes), { ...step, root, workspaceName: workspace.name }),
+    download: (transfers, step) => downloadPartsItems(kind, fabric, root, workspace.id, remoteOf(transfers), true, { ...step, workspaceName: workspace.name, names }),
+    deleteLocal: (deletes, step) => deleteEachLocally(deletes, step, async (name) => void (await deleteLocalPartsItem(root, filesOf(name)))),
+  });
+  return { ...result, uploaded };
+}
+
+/** `runPartsSync` for environments. */
+export function runEnvironmentSync(
+  fabric: FabricClient,
+  root: vscode.Uri,
+  workspace: { id: string; name: string },
+  direction: SyncDirection,
+  changes: readonly PlannedSyncChange[],
+  comparisons: readonly PartsComparison[],
   options: BulkOptions = {},
 ): Promise<SyncResult & { uploaded: { id: string; name: string }[] }> {
-  const transfers = changes.filter((c) => c.action !== 'delete');
-  const deletes = changes.filter((c) => c.action === 'delete');
-  const step = (offset: number): BulkOptions => ({
-    isCancelled: options.isCancelled,
-    concurrency: options.concurrency ?? BULK_CONCURRENCY,
-    onProgress: (name, done) => options.onProgress?.(name, offset + done, changes.length),
-  });
-  const remoteOf = (name: string) => comparisons.find((c) => c.name.toLowerCase() === name.toLowerCase())?.source?.environment;
-  const results: BulkResult[] = [];
-  const uploaded: { id: string; name: string }[] = [];
-  if (direction === 'toWorkspace') {
-    const plan = await planEnvironmentUploads(fabric, workspace.id, transfers.map((c) => environmentFiles(root, c.name)));
-    const sent = await uploadEnvironments(fabric, workspace.id, plan.uploads, { ...step(0), workspaceName: workspace.name });
-    sent.skipped.push(...plan.skipped);
-    sent.ids.forEach((id, name) => uploaded.push({ id, name }));
-    results.push(sent);
-    if (deletes.length && !sent.cancelled) {
-      const items = deletes.map((c) => remoteOf(c.name)).filter((e) => e !== undefined);
-      results.push(await deleteEnvironments(fabric, workspace.id, items, { ...step(transfers.length), root, workspaceName: workspace.name }));
-    }
-  } else {
-    const items = transfers.map((c) => remoteOf(c.name)).filter((e) => e !== undefined);
-    const downloaded = await downloadEnvironments(fabric, root, workspace.id, items, true, { ...step(0), workspaceName: workspace.name });
-    results.push(downloaded);
-    if (deletes.length && !downloaded.cancelled) {
-      const removed: BulkResult = { done: [], skipped: [], failed: [], cancelled: false };
-      for (const { name } of deletes) {
-        if (options.isCancelled?.()) {
-          removed.cancelled = true;
-          break;
-        }
-        try {
-          await deleteLocalEnvironment(root, environmentFiles(root, name));
-          removed.done.push(name);
-        } catch (err) {
-          removed[isWarning(err) ? 'skipped' : 'failed'].push({ name, reason: err instanceof Error ? err.message : String(err) });
-        }
-        options.onProgress?.(name, transfers.length + removed.done.length, changes.length);
-      }
-      results.push(removed);
-    }
-  }
-  const result: SyncResult & { uploaded: { id: string; name: string }[] } = { done: [], skipped: [], failed: [], cancelled: false, actions: {}, uploaded };
-  for (const r of results) {
-    result.done.push(...r.done);
-    result.skipped.push(...r.skipped);
-    result.failed.push(...r.failed);
-    result.cancelled ||= r.cancelled;
-  }
-  result.cancelled ||= deletes.length > 0 && transfers.length > 0 && results.length === 1;
-  for (const name of result.done) {
-    const change = changes.find((c) => c.name.toLowerCase() === name.toLowerCase());
-    if (change) {
-      result.actions[name] = change.action;
-    }
-  }
-  return result;
+  return runPartsSync(ENVIRONMENT_KIND, fabric, root, workspace, direction, changes, comparisons, options);
 }
 
 /** Logs what was done item by item (each kind's result) and shows one summary, with the log a click away if anything was left out. */
-function reportSync(workspace: ResolvedWorkspace, direction: SyncDirection, results: readonly (readonly [ItemKind, SyncResult])[]): void {
+function reportSync(workspace: ResolvedWorkspace, direction: SyncDirection, results: readonly (readonly [ItemKindInfo, SyncResult])[]): void {
   const log = getLogger();
   const verbs = DONE_VERBS[direction];
   const counts: string[] = [];
-  for (const [kind, result] of results) {
-    result.done.forEach((name) => log.info(`Sync Workspace: ${kind} "${name}" ${verbs[result.actions[name]] ?? 'synced'}`));
-    result.skipped.forEach(({ name, reason }) => log.warn(`Sync Workspace: skipped ${kind} "${name}": ${reason}`));
-    result.failed.forEach(({ name, reason }) => log.error(`Sync Workspace: ${kind} "${name}" failed: ${reason}`));
+  for (const [info, result] of results) {
+    result.done.forEach((name) => log.info(`Sync Workspace: ${info.label} "${name}" ${verbs[result.actions[name]] ?? 'synced'}`));
+    result.skipped.forEach(({ name, reason }) => log.warn(`Sync Workspace: skipped ${info.label} "${name}": ${reason}`));
+    result.failed.forEach(({ name, reason }) => log.error(`Sync Workspace: ${info.label} "${name}" failed: ${reason}`));
     const done = SYNC_ACTION_ORDER.map((action) => [action, result.done.filter((n) => result.actions[n] === action).length] as const)
       .filter(([, n]) => n)
       .map(([action, n]) => `${n} ${verbs[action]}`);
     if (done.length) {
-      counts.push(`${kind}s ${done.join(', ')}`);
+      counts.push(`${info.plural} ${done.join(', ')}`);
     }
   }
   const total = (key: 'skipped' | 'failed') => results.reduce((n, [, r]) => n + r[key].length, 0);

@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { Commands, EXTENSION_FULL_ID } from '../../constants';
 import { FDE_ON_CONTEXT } from '../../features/fabricDataEngineering';
 import { INTEGRATED_BROWSER_CONTEXT } from '../../features/workspace';
+import { KINDS_LISTED } from '../../items/kinds';
 
 suite('Extension', () => {
   suiteSetup(async () => {
@@ -23,6 +24,33 @@ suite('Extension', () => {
     const all = await vscode.commands.getCommands(true);
     for (const id of Object.values(Commands)) {
       assert.ok(all.includes(id), `missing command ${id}`);
+    }
+  });
+
+  test('every item kind has its commands, its <Name>.yaml schema and its Explorer menu', () => {
+    const json = vscode.extensions.getExtension(EXTENSION_FULL_ID)!.packageJSON as {
+      contributes: {
+        commands: { command: string }[];
+        yamlValidation: { fileMatch: string }[];
+        menus: Record<string, { command?: string; submenu?: string; when?: string }[]>;
+      };
+    };
+    const commands = new Set(json.contributes.commands.map((c) => c.command));
+    // The regular expressions of the "when" that shows the item menu in the Explorer.
+    const itemMenu = json.contributes.menus['explorer/context'].find((m) => m.submenu === 'fabric-supersat.itemMenu');
+    const itemMenuWhen = [...(itemMenu?.when ?? '').matchAll(/resourcePath =~ \/(.+?)\/(?= \|\||$)/g)].map((m) => new RegExp(m[1]));
+    assert.ok(itemMenuWhen.length, 'the item menu\'s when');
+    for (const kind of KINDS_LISTED) {
+      const one = kind.label.charAt(0).toUpperCase() + kind.label.slice(1);
+      const all = kind.plural.charAt(0).toUpperCase() + kind.plural.slice(1);
+      const ids = [`download${one}`, `downloadAll${all}`, `upload${one}`, `uploadAll${all}`, `compare${one}WithWorkspace`, `compareAll${all}WithWorkspace`, `delete${one}`, `deleteAll${all}`, `new${one}`];
+      for (const id of ids) {
+        assert.ok(commands.has(`fabric-supersat.${id}`), `${kind.kind}: command fabric-supersat.${id}`);
+      }
+      assert.ok(json.contributes.yamlValidation.some((v) => v.fileMatch === `**/src/${kind.sourceDir}/*/*.yaml`), `${kind.kind}: <Name>.yaml schema`);
+      for (const path of [`/p/src/${kind.sourceDir}/Sales`, `/p/src/${kind.sourceDir}/Sales/Sales.yaml`, `C:\\p\\src\\${kind.sourceDir}\\Sales\\Sales.yaml`]) {
+        assert.ok(itemMenuWhen.some((re) => re.test(path)), `${kind.kind}: Explorer menu on ${path}`);
+      }
     }
   });
 

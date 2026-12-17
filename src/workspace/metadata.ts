@@ -40,6 +40,13 @@ import {
 } from '../environments/uses';
 import type { LocalEnvironments } from '../environments/files';
 import { addEnvironmentFolderPaths, compareEnvironment, fetchEnvironmentSources, type RemoteEnvironment } from '../environments/remote';
+import { DATAFLOW_PARTS } from '../dataflows/definition';
+import { ITEM_KINDS } from '../items/kinds';
+import type { PartsSpec } from '../items/parts/definition';
+import type { LocalPartsItems } from '../items/parts/files';
+import { addPartsFolderPaths, comparePartsItem, fetchPartsSources, type RemotePartsItem } from '../items/parts/remote';
+import { compareSent } from '../items/parts/compare';
+import type { UploadTransform } from '../items/parts/transfer';
 
 export const METADATA_FORMAT_VERSION = 1;
 
@@ -82,13 +89,30 @@ export type EnvironmentMetadata = {
   error?: string;
 } & JsonRecord;
 
-/** A local environment with no environment of the same name in the workspace: folder and description from its `<Name>.yaml`. */
-export interface OnlyLocalEnvironment {
+/** A dataflow in the workspace, and how it compares with `src/Dataflows`. */
+export interface DataflowMetadata {
+  id: string;
+  name: string;
+  folder?: string;
+  description?: string;
+  /** With dataflow details: how its content files compare with its local copy. */
+  local?: LocalStatus;
+  /** How its description and folder differ from `<Name>.yaml` (see `describePropertyDifferences`). */
+  localNote?: string;
+  /** Why it couldn't be fetched. */
+  error?: string;
+}
+
+/** A local item (environment, dataflow) with no item of the same name in the workspace: folder and description from its `<Name>.yaml`. */
+export interface OnlyLocalItem {
   name: string;
   folder?: string;
   description?: string;
   error?: string;
 }
+
+/** A local environment with no environment of the same name in the workspace. */
+export type OnlyLocalEnvironment = OnlyLocalItem;
 
 /**
  * A local notebook with no notebook of the same name in the workspace, as its local files
@@ -112,6 +136,10 @@ export interface WorkspaceMetadata {
     environmentsCancelled?: number;
     /** With environment details: how the environments compare with `src/Environments`. */
     localEnvironments?: Record<CompareStatus, number>;
+    /** Dataflows whose details weren't fetched because the download was cancelled. */
+    dataflowsCancelled?: number;
+    /** With dataflow details: how the dataflows compare with `src/Dataflows`. */
+    localDataflows?: Record<CompareStatus, number>;
   };
   folders: { id: string; name: string; path: string }[];
   items: { id: string; name: string; type: string; description?: string; folder?: string }[];
@@ -122,6 +150,10 @@ export interface WorkspaceMetadata {
   onlyLocalEnvironments?: OnlyLocalEnvironment[];
   /** Every environment in the workspace, in `src/Environments` or used by a notebook, with its known uses and checks (see `environmentUses`). */
   environmentUses?: EnvironmentEntry[];
+  /** The workspace's dataflows (missing in a report from before dataflows were kept). */
+  dataflows?: DataflowMetadata[];
+  /** Local dataflows with no dataflow of the same name in the workspace. */
+  onlyLocalDataflows?: OnlyLocalItem[];
   notebooks: NotebookMetadata[];
   /** Local notebooks with no notebook of the same name in the workspace. */
   onlyLocal?: OnlyLocalNotebook[];
@@ -243,6 +275,12 @@ export interface CollectOptions {
   environmentDetails?: boolean;
   /** The project's environments (`src/Environments`): compared with environment details, and listed if only local. */
   localEnvironments?: LocalEnvironments;
+  /** Fetch each dataflow's definition, and compare it with `localDataflows`. */
+  dataflowDetails?: boolean;
+  /** The project's dataflows (`src/Dataflows`): compared with dataflow details, and listed if only local. */
+  localDataflows?: LocalPartsItems;
+  /** What uploading a dataflow would send (its references pointed at the workspace's items): compared instead of its files (see `compareSent`). */
+  dataflowSent?: UploadTransform;
   onProgress?: (message: string) => void;
   isCancelled?: () => boolean;
 }
@@ -258,6 +296,8 @@ export interface CollectedWorkspace {
   notebooks?: RemoteNotebook[];
   /** Every environment in the workspace as fetched (with `environmentDetails`), as `notebooks` is. */
   environments?: RemoteEnvironment[];
+  /** Every dataflow in the workspace as fetched (with `dataflowDetails`), as `notebooks` is. */
+  dataflows?: RemotePartsItem[];
 }
 
 export async function collectWorkspaceMetadata(
@@ -297,7 +337,8 @@ export async function collectWorkspaceMetadata(
   const lakehouseItems = items.filter((i) => i.type === 'Lakehouse');
   const notebookItems = items.filter((i) => i.type === 'Notebook') as Item[];
   const environmentItems = items.filter((i) => i.type === 'Environment');
-  const [lakehouseResults, warehouseList, environmentResults, git, spark, roleAssignments, remote = [], remoteEnvironments = []] = await Promise.all([
+  const dataflowItems = items.filter((i) => i.type === ITEM_KINDS.dataflow.fabricType);
+  const [lakehouseResults, warehouseList, environmentResults, git, spark, roleAssignments, remote = [], remoteEnvironments = [], remoteDataflows = []] = await Promise.all([
     mapLimit(lakehouseItems, options.concurrency, async (item) => {
       const [lakehouse, tables] = await Promise.all([
         attempt(`Lakehouse "${item.displayName}"`, () => client.getLakehouse(workspace.id, item.id)),
@@ -343,6 +384,13 @@ export async function collectWorkspaceMetadata(
           onProgress: (name, done, total) => progress(`environment ${done}/${total} (${name})`),
         })
       : undefined,
+    options.dataflowDetails && dataflowItems.length
+      ? fetchPartsSources(DATAFLOW_PARTS, client, workspace.id, dataflowItems, {
+          concurrency: options.concurrency,
+          isCancelled: options.isCancelled,
+          onProgress: (name, done, total) => progress(`dataflow ${done}/${total} (${name})`),
+        })
+      : undefined,
   ]);
   const lakehouses = lakehouseResults.filter((l): l is NonNullable<typeof l> => !!l);
   const warehouses = (warehouseList ?? []).map((w) => ({
@@ -360,6 +408,8 @@ export async function collectWorkspaceMetadata(
   };
   await addFolderPaths(remote, pathOf);
   await addEnvironmentFolderPaths(remoteEnvironments, pathOf);
+  await addPartsFolderPaths(remoteDataflows, pathOf);
+  const dataflows = await describePartsItems(DATAFLOW_PARTS, dataflowItems, remoteDataflows, folderOf, !!options.dataflowDetails, options.localDataflows, options.dataflowSent);
   const environments = await describeEnvironments(
     environmentResults.filter((e): e is NonNullable<typeof e> => !!e),
     environmentItems, remoteEnvironments, folderOf, options);
@@ -435,7 +485,8 @@ export async function collectWorkspaceMetadata(
       : undefined;
 
   const onlyLocalEnvironments =
-    itemsListed && options.localEnvironments ? await describeLocalOnlyEnvironments(environmentItems, options.localEnvironments) : undefined;
+    itemsListed && options.localEnvironments ? await describeLocalOnly(environmentItems, options.localEnvironments) : undefined;
+  const onlyLocalDataflows = itemsListed && options.localDataflows ? await describeLocalOnly(dataflowItems, options.localDataflows) : undefined;
 
   const uses =
     options.environments &&
@@ -466,6 +517,8 @@ export async function collectWorkspaceMetadata(
     environments: environments.sort((a, b) => a.name.localeCompare(b.name)),
     ...(onlyLocalEnvironments ? { onlyLocalEnvironments } : {}),
     ...(uses ? { environmentUses: uses } : {}),
+    dataflows: dataflows.sort((a, b) => a.name.localeCompare(b.name)),
+    ...(onlyLocalDataflows ? { onlyLocalDataflows } : {}),
     notebooks,
     ...(onlyLocal ? { onlyLocal } : {}),
     ...(git ? { git } : {}),
@@ -487,6 +540,16 @@ export async function collectWorkspaceMetadata(
       onlyLocalEnvironments?.length ?? 0,
     );
   }
+  const dataflowsCancelled = remoteDataflows.filter((r) => r.cancelled).length;
+  if (dataflowsCancelled) {
+    metadata.summary.dataflowsCancelled = dataflowsCancelled;
+  }
+  if (options.dataflowDetails && options.localDataflows) {
+    metadata.summary.localDataflows = countStatuses(
+      dataflows.map((d) => d.local),
+      onlyLocalDataflows?.length ?? 0,
+    );
+  }
   if (options.notebookDetails) {
     metadata.summary.notebookLanguages = countBy(notebooks.map((n) => n.language ?? 'not fetched')).map(([language, count]) => ({
       language,
@@ -503,6 +566,7 @@ export async function collectWorkspaceMetadata(
     metadata,
     notebooks: options.notebookDetails && itemsListed ? remote : undefined,
     ...(options.environmentDetails && itemsListed ? { environments: remoteEnvironments } : {}),
+    ...(options.dataflowDetails && itemsListed ? { dataflows: remoteDataflows } : {}),
   };
 }
 
@@ -547,7 +611,7 @@ async function describeEnvironments(
       ...(item?.description ? { description: item.description } : {}),
     };
     if (options.environmentDetails && local) {
-      const source = sources.find((s) => s.environment.id === result.id);
+      const source = sources.find((s) => s.item.id === result.id);
       const found = localName(local, result.name);
       const files = source && !source.error && found !== undefined ? await local.readFiles(found) : undefined;
       entry.local = compareEnvironment(source, files);
@@ -566,12 +630,51 @@ async function describeEnvironments(
   return environments;
 }
 
-/** The local environments with no environment of the same name in the workspace, as their `<Name>.yaml` describes them. */
-async function describeLocalOnlyEnvironments(items: readonly Item[], local: LocalEnvironments): Promise<OnlyLocalEnvironment[]> {
+/**
+ * A workspace's items of a parts-as-files kind (here, dataflows): each one's folder and
+ * description, and with `details`, how it compares with `local`: its content files, then its
+ * description and folder against `<Name>.yaml`.
+ */
+async function describePartsItems(
+  spec: PartsSpec,
+  items: readonly Item[],
+  sources: readonly RemotePartsItem[],
+  folderOf: (item: { folderId?: string }) => string | undefined,
+  details: boolean,
+  local: LocalPartsItems | undefined,
+  sent?: UploadTransform,
+): Promise<DataflowMetadata[]> {
+  const entries: DataflowMetadata[] = [];
+  for (const item of items) {
+    const folder = folderOf(item);
+    const entry: DataflowMetadata = { id: item.id, name: item.displayName, ...(folder ? { folder } : {}), ...(item.description ? { description: item.description } : {}) };
+    if (details && local) {
+      const source = sources.find((s) => s.item.id === item.id);
+      const found = localName(local, item.displayName);
+      const files = source && !source.error && found !== undefined ? await local.readFiles(found) : undefined;
+      const compared = await compareSent(spec, found ?? item.displayName, comparePartsItem(spec, source, files), source?.files, files, sent);
+      entry.local = compared.status;
+      if (source?.error) {
+        entry.error = source.error;
+      }
+      if (entry.local === 'Same' || entry.local === 'Different') {
+        const note = [compared.note, describePropertyDifferences(await compareItemProperties(item.displayName, source?.properties, local))].filter(Boolean).join('; ');
+        if (note) {
+          entry.localNote = note;
+        }
+      }
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
+/** The local items with no item of the same name in the workspace, as their `<Name>.yaml` describes them. */
+async function describeLocalOnly(items: readonly Item[], local: LocalItems): Promise<OnlyLocalItem[]> {
   const fabricNames = new Set(items.map((i) => i.displayName.toLowerCase()));
-  const entries: OnlyLocalEnvironment[] = [];
+  const entries: OnlyLocalItem[] = [];
   for (const name of local.names.filter((n) => !fabricNames.has(n.toLowerCase())).sort((a, b) => a.localeCompare(b))) {
-    const entry: OnlyLocalEnvironment = { name };
+    const entry: OnlyLocalItem = { name };
     try {
       const properties = await local.readProperties?.(name);
       if (properties?.folder) {
@@ -891,6 +994,16 @@ export function renderMetadataMarkdown(m: WorkspaceMetadata, jsonFile = 'the .js
         .map(([status, count]) => [status, count]),
     );
   }
+  if (m.summary.localDataflows) {
+    line('Dataflows compared with `src/Dataflows` (`mashup.pq`, `queryMetadata.json` by its settings, and `.mdf` files):');
+    line();
+    table(
+      ['Status', 'Count'],
+      Object.entries(m.summary.localDataflows)
+        .filter(([, count]) => count)
+        .map(([status, count]) => [status, count]),
+    );
+  }
   const workspaceRows: [string, unknown][] = [
     ['Name', m.workspace.name],
     ['ID', m.workspace.id],
@@ -1030,6 +1143,23 @@ export function renderMetadataMarkdown(m: WorkspaceMetadata, jsonFile = 'the .js
 
   if (m.environmentUses) {
     renderEnvironmentUses(m.environmentUses, line, table);
+  }
+
+  line('## Dataflows');
+  line();
+  const dataflows = m.dataflows ?? [];
+  const onlyLocalDataflows = m.onlyLocalDataflows ?? [];
+  if (m.summary.localDataflows || onlyLocalDataflows.length) {
+    const status = (d: DataflowMetadata): Cell => d.local && `${d.local}${d.localNote ? ` (${d.localNote})` : ''}${d.error ? `: ${d.error}` : ''}`;
+    table(
+      ['Name', 'Folder', 'ID', 'Local'],
+      [
+        ...dataflows.map((d): Cell[] => [d.name, d.folder, d.id, status(d)]),
+        ...onlyLocalDataflows.map((d): Cell[] => [d.name, d.folder ?? (d.error ? `error: ${d.error}` : undefined), undefined, ONLY_LOCAL]),
+      ],
+    );
+  } else {
+    table(['Name', 'Folder', 'ID'], dataflows.map((d) => [d.name, d.folder, d.id]));
   }
 
   line('## All items');

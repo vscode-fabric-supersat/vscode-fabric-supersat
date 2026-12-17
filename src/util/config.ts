@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ID_PREFIX } from '../constants';
 import type { ReferenceSettings } from '../notebooks/references';
+import type { DataflowReferenceSettings } from '../dataflows/references';
 
 /** The default Python version of new Python notebooks (`fabric-supersat.notebooks.pythonVersion`). */
 export const DEFAULT_PYTHON_VERSION = '3.12';
@@ -47,6 +48,15 @@ export function getConfig() {
           environment: uploadMode('notebooks.upload.environment'),
         },
       } satisfies ReferenceSettings,
+    },
+    dataflows: {
+      /** What upload does with the lakehouse and warehouse references in a dataflow's M code (see `dataflows/references.ts`). */
+      references: {
+        upload: {
+          lakehouses: uploadMode('dataflows.upload.lakehouses'),
+          warehouses: uploadMode('dataflows.upload.warehouses'),
+        },
+      } satisfies DataflowReferenceSettings,
     },
   };
 }

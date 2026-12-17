@@ -41,6 +41,11 @@ const SQL = `${PREFIX}SparkSQL`;
 const EMPTY = `${PREFIX}Empty`;
 const ENV = `${PREFIX}Env`;
 const ENV2 = `${PREFIX}Env2`;
+const DATAFLOW = `${PREFIX}Dataflow`;
+const DATAFLOW2 = `${PREFIX}Dataflow2`;
+const DATAFLOW3 = `${PREFIX}Dataflow3`;
+const DATAFLOW4 = `${PREFIX}Dataflow4`;
+const DATAFLOW_DEST = `${PREFIX}DataflowDest`;
 const LIBRARY = 'live_helper.py';
 /** The custom library's content: non-ASCII, to show it comes back byte for byte. */
 const LIBRARY_TEXT = 'def greet():\n    return "héllo from the live tests"\n';
@@ -51,6 +56,51 @@ const SUBFOLDER = `${PREFIX}Sub`;
 const DESCRIPTION = 'Made by the live tests';
 
 /** A PySpark notebook as Fabric's Git format has it, with one cell. */
+/** A dataflow's definition: one query reading a table of the lakehouse (its IDs in the M code, as Fabric writes them). */
+const dataflowParts = (workspaceId: string, lakehouseId: string) => ({
+  'queryMetadata.json': JSON.stringify({
+    formatVersion: '202502',
+    name: DATAFLOW,
+    queriesMetadata: { Sales: { queryId: '6a1f3c52-5c38-4d3c-9d0e-0d7b0e6c1a01', queryName: 'Sales', loadEnabled: false } },
+  }),
+  'mashup.pq': [
+    'section Section1;',
+    'shared Sales = let',
+    '  Source = Lakehouse.Contents([]),',
+    `  #"Navigation 1" = Source{[workspaceId = "${workspaceId}"]}[Data],`,
+    `  #"Navigation 2" = #"Navigation 1"{[lakehouseId = "${lakehouseId}"]}[Data],`,
+    '  #"Navigation 3" = #"Navigation 2"{[Id = "sales", ItemKind = "Table"]}[Data]',
+    'in',
+    '  #"Navigation 3";',
+    '',
+  ].join('\n'),
+});
+
+/** A dataflow with one lakehouse data destination, as Microsoft's Data destinations page writes one (by ID). */
+const destinationParts = (workspaceId: string, lakehouseId: string) => ({
+  'queryMetadata.json': JSON.stringify({
+    formatVersion: '202502',
+    name: DATAFLOW_DEST,
+    queriesMetadata: {
+      Orders: { queryId: '6a1f3c52-5c38-4d3c-9d0e-0d7b0e6c1a02', queryName: 'Orders' },
+      Orders_DataDestination: { queryId: '6a1f3c52-5c38-4d3c-9d0e-0d7b0e6c1a03', queryName: 'Orders_DataDestination', isHidden: true, loadEnabled: false },
+    },
+  }),
+  'mashup.pq': [
+    'section Section1;',
+    '[DataDestinations = {[Definition = [Kind = "Reference", QueryName = "Orders_DataDestination", IsNewTarget = true], Settings = [Kind = "Automatic", TypeSettings = [Kind = "Table"]]]}]',
+    'shared Orders = #table({"Id"}, {{1}});',
+    'shared Orders_DataDestination = let',
+    '  Pattern = Lakehouse.Contents([CreateNavigationProperties = false, EnableFolding = false]),',
+    `  Navigation_1 = Pattern{[workspaceId = "${workspaceId}"]}[Data],`,
+    `  Navigation_2 = Navigation_1{[lakehouseId = "${lakehouseId}"]}[Data],`,
+    '  TableNavigation = Navigation_2{[Id = "orders", ItemKind = "Table"]}?[Data]?',
+    'in',
+    '  TableNavigation;',
+    '',
+  ].join('\n'),
+});
+
 const pysparkPy = (code: string) => `# Fabric notebook source
 
 # METADATA ********************
@@ -583,6 +633,121 @@ function liveTests(): void {
     assert.deepStrictEqual(await readBytes(library(ENV)), utf8(LIBRARY_TEXT));
   });
 
+  test('Download Dataflow, then Download All Dataflows (Replace Existing): every part exactly as Fabric gives it', async () => {
+    const made = await fabric.createDataflow(ws.dev.id, DATAFLOW, dataflowParts(ws.dev.id, await itemId(ws.dev, 'Lakehouse', LAKEHOUSE)));
+    await fabric.createDataflow(ws.dev.id, DATAFLOW2);
+    const dataflowFile = (name: string, path: string) => file('src', 'Dataflows', name, path);
+    noErrors((await run('downloadDataflow', { answer: [pick(`Download a Dataflow from ${DEV}`, DATAFLOW)] })).prompts);
+    const parts = Object.entries(await fabric.dataflowDefinition(ws.dev.id, made.id)).filter(([path]) => path !== '.platform');
+    assert.deepStrictEqual(parts.map(([path]) => path).sort(), ['mashup.pq', 'queryMetadata.json']);
+    for (const [path, text] of parts) {
+      assert.strictEqual(await read(dataflowFile(DATAFLOW, path)), text, path);
+    }
+    // No description, in the root: only the name of the lakehouse its query reads.
+    assert.match(await read(dataflowFile(DATAFLOW, `${DATAFLOW}.yaml`)), new RegExp(`^lakehouses:\\n {2}- query: "Sales"\\n {4}name: "${escape(LAKEHOUSE)}"\\n {4}workspace: "${escape(DEV)}"\\n`, 'm'));
+
+    await write(dataflowFile(DATAFLOW, 'mashup.pq'), '// changed locally\n');
+    noErrors((await run('downloadAllDataflows', { answer: [confirm(`Download 2 dataflows from ${DEV}?`, 'Replace Existing')] })).prompts);
+    assert.strictEqual(await read(dataflowFile(DATAFLOW, 'mashup.pq')), Object.fromEntries(parts)['mashup.pq']);
+    for (const path of ['mashup.pq', 'queryMetadata.json']) {
+      assert.ok(await exists(dataflowFile(DATAFLOW2, path)), `${DATAFLOW2}/${path}`);
+    }
+  });
+
+  test('Upload Dataflow takes effect at once; Upload All Dataflows → Upload Changed creates only the new one, in its folder', async () => {
+    const dataflowFile = (name: string, path: string) => file('src', 'Dataflows', name, path);
+    const mashup = dataflowFile(DATAFLOW, 'mashup.pq');
+    const changed = (await read(mashup)).replace('Id = "sales"', 'Id = "orders"');
+    await write(mashup, changed);
+    noErrors((await run('uploadDataflow', { args: [mashup], answer: [confirm(`Overwrite dataflow "${DATAFLOW}" in ${DEV}?`, 'Overwrite')] })).prompts);
+    const made = await fabric.item(ws.dev.id, 'Dataflow', DATAFLOW);
+    assert.ok(made, `${DATAFLOW} in Dev`);
+    assert.strictEqual((await fabric.dataflowDefinition(ws.dev.id, made.id))['mashup.pq'], lf(changed), 'Fabric has the local mashup.pq, with no publish step');
+
+    // A new dataflow: a copy of the blank one, with a description and folder.
+    for (const path of ['mashup.pq', 'queryMetadata.json']) {
+      await vscode.workspace.fs.copy(dataflowFile(DATAFLOW2, path), dataflowFile(DATAFLOW3, path));
+    }
+    await write(dataflowFile(DATAFLOW3, `${DATAFLOW3}.yaml`), `description: "${DESCRIPTION}"\nfolder: "${FOLDER}"\n`);
+    noErrors((await run('uploadAllDataflows', { answer: [confirm(`Upload 3 dataflows to ${DEV}?`, 'Upload Changed (1)')] })).prompts);
+    const created = await fabric.item(ws.dev.id, 'Dataflow', DATAFLOW3);
+    assert.ok(created, `${DATAFLOW3} created in Dev`);
+    assert.strictEqual(created.description, DESCRIPTION);
+    assert.strictEqual((await fabric.folders(ws.dev.id)).find((f) => f.id === created.folderId)?.displayName, FOLDER);
+    assert.strictEqual((await fabric.dataflowDefinition(ws.dev.id, created.id))['mashup.pq'], await read(dataflowFile(DATAFLOW3, 'mashup.pq')));
+  });
+
+  test('Compare Dataflow: Same though Fabric drops queryMetadata.json\'s default-valued keys; Compare All; Create New, upload, Delete Dataflow', async () => {
+    const dataflowFile = (name: string, path: string) => file('src', 'Dataflows', name, path);
+    // Every documented default spelled out: Fabric leaves them out when it saves.
+    const metadataFile = dataflowFile(DATAFLOW, 'queryMetadata.json');
+    const metadata = JSON.parse(await read(metadataFile)) as Record<string, unknown> & { queriesMetadata: Record<string, Record<string, unknown>> };
+    const spelled = {
+      ...metadata,
+      computeEngineSettings: { allowFastCopy: true },
+      fastCombine: false,
+      allowNativeQueries: true,
+      skipAutomaticTypeAndHeaderDetection: false,
+      parametric: false,
+      queriesMetadata: Object.fromEntries(Object.entries(metadata.queriesMetadata).map(([n, q]) => [n, { ...q, isHidden: false }])),
+    };
+    await write(metadataFile, `${JSON.stringify(spelled, undefined, 2)}\n`);
+    noErrors((await run('uploadDataflow', { args: [metadataFile], answer: [confirm(`Overwrite dataflow "${DATAFLOW}" in ${DEV}?`, 'Overwrite')] })).prompts);
+    const made = await fabric.item(ws.dev.id, 'Dataflow', DATAFLOW);
+    const saved = JSON.parse((await fabric.dataflowDefinition(ws.dev.id, made!.id))['queryMetadata.json']) as Record<string, unknown>;
+    assert.deepStrictEqual(['fastCombine', 'allowNativeQueries', 'parametric'].filter((k) => k in saved), [], `Fabric left out the defaults: ${JSON.stringify(saved)}`);
+    assert.strictEqual((await run('compareDataflowWithWorkspace', { args: [metadataFile] })).result, 'Same');
+
+    noErrors((await run('refreshWorkspaceInformation', { answer: [pick(`Fabric: Refresh Workspace Information (${DEV})`, 'all')] })).prompts);
+    await closeEditors();
+    let listed: string[] | undefined;
+    noErrors(
+      (
+        await run('compareAllDataflowsWithWorkspace', {
+          answer: [pick(/^Fabric: Compare All Dataflows with /, (items) => ((listed = items.map((i) => `${strip(i.label)} — ${i.description}`)), undefined))],
+        })
+      ).prompts,
+    );
+    assert.ok(listed, 'the list was shown');
+    for (const name of [DATAFLOW, DATAFLOW2, DATAFLOW3]) {
+      assert.ok(listed.some((i) => i.startsWith(`${name} — Same`)), `${name} — Same in:\n${listed.join('\n')}`);
+    }
+
+    noErrors((await run('newDataflow', { args: [DATAFLOW4] })).prompts);
+    await closeEditors();
+    const mashup = dataflowFile(DATAFLOW4, 'mashup.pq');
+    noErrors((await run('uploadDataflow', { args: [mashup], answer: [press(`Create dataflow "${DATAFLOW4}" in ${DEV}?`, 'Create')] })).prompts);
+    assert.strictEqual((await run('compareDataflowWithWorkspace', { args: [mashup] })).result, 'Same', 'a new dataflow, as Fabric keeps it');
+    noErrors((await run('deleteDataflow', { args: [mashup], answer: [confirm(`Delete dataflow "${DATAFLOW4}"?`, 'Both')] })).prompts);
+    assert.ok(!(await fabric.item(ws.dev.id, 'Dataflow', DATAFLOW4)), `${DATAFLOW4} gone from Dev`);
+    assert.ok(!(await exists(dataflowFile(DATAFLOW4, 'mashup.pq'))), `${DATAFLOW4} gone locally`);
+  });
+
+  test('Dataflow names: a download names its destination, a saved name points mashup.pq at that lakehouse; Use Current Workspace writes it by name', async () => {
+    const dataflowFile = (path: string) => file('src', 'Dataflows', DATAFLOW_DEST, path);
+    const [mashup, yaml] = [dataflowFile('mashup.pq'), dataflowFile(`${DATAFLOW_DEST}.yaml`)];
+    await fabric.createDataflow(ws.dev.id, DATAFLOW_DEST, destinationParts(ws.dev.id, await itemId(ws.dev, 'Lakehouse', LAKEHOUSE)));
+    noErrors((await run('downloadDataflow', { answer: [pick(`Download a Dataflow from ${DEV}`, DATAFLOW_DEST)] })).prompts);
+    assert.match(await read(yaml), new RegExp(`^lakehouses:\\n {2}- query: "Orders_DataDestination"\\n {4}name: "${escape(LAKEHOUSE)}"\\n {4}workspace: "${escape(DEV)}"\\n`, 'm'));
+
+    // Another lakehouse's name, saved: the destination's ID follows.
+    const otherId = await itemId(ws.dev, 'Lakehouse', OTHER);
+    noErrors((await act(`save ${DATAFLOW_DEST}.yaml: the other lakehouse`, [], () => editAndSave(yaml, `name: "${LAKEHOUSE}"`, `name: "${OTHER}"`))).prompts);
+    await waitFor(async () => (await read(mashup)).includes(`lakehouseId = "${otherId}"`), { what: 'mashup.pq pointed at the other lakehouse' });
+
+    // By name in the current workspace: no IDs left, so no names in the .yaml either.
+    await closeEditors();
+    noErrors((await run('useCurrentWorkspaceForDataflow', { args: [mashup] })).prompts);
+    const pq = await read(mashup);
+    assert.ok(pq.includes('Pattern{[workspaceId = "."]}[Data]') && pq.includes(`Navigation_1{[lakehouseName = "${OTHER}"]}[Data]`), pq);
+    assert.ok(!pq.includes(otherId) && !pq.includes(ws.dev.id), 'no IDs left');
+    assert.ok(!(await exists(yaml)) || !(await read(yaml)).includes('lakehouses:'), 'no names left');
+    noErrors((await run('uploadDataflow', { args: [mashup], answer: [confirm(`Overwrite dataflow "${DATAFLOW_DEST}" in ${DEV}?`, 'Overwrite')] })).prompts);
+    const made = await fabric.item(ws.dev.id, 'Dataflow', DATAFLOW_DEST);
+    assert.strictEqual((await fabric.dataflowDefinition(ws.dev.id, made!.id))['mashup.pq'], lf(pq), 'Fabric takes a destination by name');
+    assert.strictEqual((await run('compareDataflowWithWorkspace', { args: [mashup] })).result, 'Same');
+  });
+
   test(`Publish Environment (it can take many minutes; off with ${PUBLISH_VARIABLE}=0)`, async function () {
     if (!config.publish) {
       this.skip();
@@ -610,9 +775,26 @@ function liveTests(): void {
     });
     noErrors(shown);
     const names = (await fabric.items(ws.test.id)).map((i) => `${i.type} ${i.displayName}`);
-    for (const n of [`Notebook ${PYSPARK}`, `Notebook ${PYTHON}`, `Notebook ${SQL}`, `Notebook ${EMPTY}`, `Environment ${ENV}`, `Environment ${ENV2}`]) {
+    for (const n of [
+      `Notebook ${PYSPARK}`,
+      `Notebook ${PYTHON}`,
+      `Notebook ${SQL}`,
+      `Notebook ${EMPTY}`,
+      `Environment ${ENV}`,
+      `Environment ${ENV2}`,
+      `Dataflow ${DATAFLOW}`,
+      `Dataflow ${DATAFLOW2}`,
+      `Dataflow ${DATAFLOW3}`,
+      `Dataflow ${DATAFLOW_DEST}`,
+    ]) {
       assert.ok(names.includes(n), `${n} in Test: ${names.join(', ')}`);
     }
+    // A dataflow's IDs pointed at Test's lakehouse; one by name in the current workspace sent as it is.
+    const dataflowPq = async (name: string) => (await fabric.dataflowDefinition(ws.test.id, (await fabric.item(ws.test.id, 'Dataflow', name))!.id))['mashup.pq'];
+    const sales = await dataflowPq(DATAFLOW);
+    assert.ok(sales.includes(`lakehouseId = "${await itemId(ws.test, 'Lakehouse', LAKEHOUSE)}"`) && sales.includes(`workspaceId = "${ws.test.id}"`), sales);
+    assert.ok(!sales.includes(ws.dev.id), 'no Dev IDs in the dataflow');
+    assert.strictEqual(await dataflowPq(DATAFLOW_DEST), lf(await read(file('src', 'Dataflows', DATAFLOW_DEST, 'mashup.pq'))));
     const testLakehouse = await fabric.item(ws.test.id, 'Lakehouse', LAKEHOUSE);
     const testEnv = await fabric.item(ws.test.id, 'Environment', ENV);
     const { item, content } = await fabricContent(TEST, PYSPARK);
@@ -767,7 +949,7 @@ function liveTests(): void {
     await waitFor(async () => (await read(log)).includes(`Skipped environment "${ENV}": Fabric refused`) || undefined, { what: 'the log to say why it was skipped' });
   });
 
-  test('Delete Notebook (Both) and Delete Environment in Dev; Delete All Notebooks and Environments in Test', async () => {
+  test('Delete Notebook (Both) and Delete Environment in Dev; Delete All Notebooks, Environments and Dataflows in Test', async () => {
     await selectWorkspace(DEV);
     for (const [name, path] of [[PYSPARK, nb(PYSPARK)], [PYTHON, nb(PYTHON)], [EMPTY, nb(EMPTY)], [SQL, file('src', 'Notebooks', SQL, `${SQL}.sql`)]] as const) {
       noErrors((await run('deleteNotebook', { args: [path], answer: [confirm(`Delete notebook "${name}"?`, 'Both')] })).prompts);
@@ -795,7 +977,14 @@ function liveTests(): void {
         })
       ).prompts,
     );
-    assert.deepStrictEqual((await fabric.items(ws.test.id)).filter((i) => ['Notebook', 'Environment'].includes(i.type)).map((i) => i.displayName), []);
+    noErrors(
+      (
+        await run('deleteAllDataflows', {
+          answer: [confirm(`Delete all 4 dataflows in ${TEST}?`, 'Delete 4 dataflows'), confirmType(`Fabric: Delete All Dataflows in Workspace (${TEST})`, TEST)],
+        })
+      ).prompts,
+    );
+    assert.deepStrictEqual((await fabric.items(ws.test.id)).filter((i) => ['Notebook', 'Environment', 'Dataflow'].includes(i.type)).map((i) => i.displayName), []);
   });
 
   suite(`two workspaces named "${SAME_NAME}": the personal one and a shared one (off with ${SAME_NAME_VARIABLE}=0)`, sameNameTests);

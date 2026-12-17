@@ -88,16 +88,19 @@ suite('Notebook names, in an open project folder', () => {
     await logged('Notebook "Load" from Load.yaml: set the environment to "Shared" (Sales).');
   });
 
-  test('an environment’s <Name>.yaml emptied in the editor and saved is deleted', async () => {
-    const uri = file('src', 'Environments', 'Shared', 'Shared.yaml');
-    await write(uri, 'description: "Libraries"\n');
-    const document = await vscode.workspace.openTextDocument(uri);
-    const edit = new vscode.WorkspaceEdit();
-    edit.delete(uri, new vscode.Range(0, 0, document.lineCount, 0));
-    assert.ok(await vscode.workspace.applyEdit(edit));
-    assert.ok(await document.save());
-    await until('Shared.yaml to be deleted', async () => (await vscode.workspace.fs.stat(uri).then(() => false, () => true)) || undefined);
-  });
+  // Each parts-as-files kind's <Name>.yaml is watched by its own feature.
+  for (const [kind, folder] of [['an environment', 'Environments'], ['a dataflow', 'Dataflows']] as const) {
+    test(`${kind}’s <Name>.yaml emptied in the editor and saved is deleted`, async () => {
+      const uri = file('src', folder, 'Shared', 'Shared.yaml');
+      await write(uri, 'description: "Libraries"\n');
+      const document = await vscode.workspace.openTextDocument(uri);
+      const edit = new vscode.WorkspaceEdit();
+      edit.delete(uri, new vscode.Range(0, 0, document.lineCount, 0));
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      assert.ok(await document.save());
+      await until('Shared.yaml to be deleted', async () => (await vscode.workspace.fs.stat(uri).then(() => false, () => true)) || undefined);
+    });
+  }
 
   // The notebook's folder is new: on Linux and macOS, VS Code's watcher can miss a folder made while
   // it runs, and the extension's backstop for it must see the first write (issues #17, #20; Desktop and

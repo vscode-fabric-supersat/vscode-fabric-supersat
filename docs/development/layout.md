@@ -17,21 +17,26 @@ src/
     requestLimiter.ts * request budgets and concurrency (see Fabric Requests)
     tenants.ts        lists the user's Entra tenants
   features/           one file per group of commands, each a Feature listed in index.ts; also the notebook
-                      editor and kernel (notebooks.ts, ipynbRunner.ts) and .py/.ipynb sync (notebookSync.ts)
-  items/              what every item kind shares: kinds.ts *, bulk commands (bulk.ts *), deleting in Fabric;
+                      editor and kernel (notebooks.ts, ipynbRunner.ts) and .py/.ipynb sync (notebookSync.ts);
+                      the commands parts-as-files kinds share (partsItems.ts, partsTools.ts)
+  items/              what every item kind shares: kinds.ts *, bulk commands (bulk.ts *), deleting in Fabric,
+                      the compare caches (compareCache.ts), and parts-as-files items (parts/: definition.ts *,
+                      files, download and upload in transfer.ts, fetch, compare and cache), src/fabric-supersat.yaml
+                      (itemSettings.ts);
                       also the items cache: every workspace's items and folders (itemsCache.ts, its data cache.ts *)
   notebooks/          notebooks as files: .py <-> .ipynb conversion (format.ts *), local files, transfer,
                       supported languages, folders, lakehouse/environment references (IDs in the .py header,
                       and their names in <Name>.yaml: referenceNames.ts *; what the header's IDs
-                      are, for the hover: headerHover.ts *), src/fabric-supersat.yaml; the queue
+                      are, for the hover: headerHover.ts *); the queue
                       per notebook (notebookQueue.ts *) and the file texts watchers ignore
                       (knownText.ts *)
-  environments/       environments as files: definition parts, local files, transfer, compare, publish;
+  environments/       environments as files: their parts spec, local files, transfer, compare, publish;
                       their known uses and checks (uses.ts *), for the workspace report and Delete Environment
+  dataflows/          Dataflows Gen2 as files: their parts spec (definition.ts *), local files, transfer
   fde/                the only code that knows Microsoft's Fabric Data Engineering extension (no public API;
                       layout as of its 1.28.0 and 1.28.1), so a change in it means a change here only
   workspace/          selected workspace (by name), .fabric-supersat/settings.yaml, workspace information,
-                      notebook and environment caches, sync state for Upload Changed, sync planning (sync.ts *)
+                      notebook and environment cache codecs, sync state for Upload Changed, sync planning (sync.ts *)
   util/               shared helpers; in particular:
     commands.ts       registerCommand and runAsCommand: every command goes through them, for its log lines
     notify.ts         notify and ask: the only way to show a message (lint enforced)

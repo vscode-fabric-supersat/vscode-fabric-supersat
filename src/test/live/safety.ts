@@ -2,6 +2,7 @@
 // that isn't clearly one for these tests, and deleting what the tests made.
 import { type LiveConfig, SAME_NAME_VARIABLE } from './config';
 import type { Folder, Item, LiveFabric, Workspace } from './fabricRest';
+import { KINDS_BY_RANK } from '../../items/kinds';
 
 /**
  * Everything the live tests make starts with this: items, folders and lakehouses (whose SQL
@@ -20,10 +21,21 @@ export interface LiveWorkspaces {
 
 export class UnsafeWorkspaceError extends Error {}
 
+/**
+ * Items Fabric makes itself in a workspace the first time a dataflow is made there: a staging
+ * lakehouse (with its SQL analytics endpoint) and a staging warehouse, named with the time
+ * (`StagingLakehouseForDataflows_20261217051408`, seen 2026-12-17). They aren't named with the
+ * prefix, so the check accepts them, and the cleanup deletes them after everything else.
+ */
+export const DATAFLOW_STAGING = /^Staging(Lakehouse|Warehouse)ForDataflows_\d+$/;
+
+/** Whether the tests (or Fabric, for them) made an item: its name has the prefix, or it's a dataflow staging item. */
+export const madeForTests = (name: string): boolean => name.startsWith(PREFIX) || DATAFLOW_STAGING.test(name);
+
 /** Types Fabric deletes with another item (a lakehouse's SQL analytics endpoint). */
 const DELETED_WITH_PARENT = new Set(['SQLEndpoint']);
-/** Items others refer to are deleted after those referring to them. */
-const DELETE_ORDER = ['Notebook', 'Environment'];
+/** Items others refer to are deleted after those referring to them: the kinds in reverse rank (see `ItemKindInfo.rank`). */
+const DELETE_ORDER = [...KINDS_BY_RANK].reverse().map((k) => k.fabricType);
 
 /**
  * Finds the three workspaces and refuses (throws) unless each is clearly one for these tests:
@@ -53,7 +65,7 @@ export async function checkWorkspaces(client: LiveFabric, config: LiveConfig): P
       problems.push(`"${name}": its capacity is ${capacity ? capacity.state : 'not one you can see'}, not Active.`);
     }
     const foreign = [
-      ...(await client.items(workspace.id)).filter((i) => !i.displayName.startsWith(PREFIX)).map((i) => `${i.type} "${i.displayName}"`),
+      ...(await client.items(workspace.id)).filter((i) => !madeForTests(i.displayName)).map((i) => `${i.type} "${i.displayName}"`),
       ...(await client.folders(workspace.id)).filter((f) => !f.displayName.startsWith(PREFIX)).map((f) => `folder "${f.displayName}"`),
     ];
     if (foreign.length) {
@@ -82,8 +94,9 @@ export interface Deleted {
  */
 export async function deleteMade(client: LiveFabric, workspaceId: string): Promise<Deleted> {
   const result: Deleted = { deleted: [], failed: [] };
-  const rank = (i: Item) => (DELETE_ORDER.includes(i.type) ? DELETE_ORDER.indexOf(i.type) : DELETE_ORDER.length);
-  const items = (await client.items(workspaceId)).filter((i) => i.displayName.startsWith(PREFIX) && !DELETED_WITH_PARENT.has(i.type)).sort((a, b) => rank(a) - rank(b));
+  // Dataflow staging items last: Fabric made them for the dataflows.
+  const rank = (i: Item) => (DATAFLOW_STAGING.test(i.displayName) ? DELETE_ORDER.length + 1 : DELETE_ORDER.includes(i.type) ? DELETE_ORDER.indexOf(i.type) : DELETE_ORDER.length);
+  const items = (await client.items(workspaceId)).filter((i) => madeForTests(i.displayName) && !DELETED_WITH_PARENT.has(i.type)).sort((a, b) => rank(a) - rank(b));
   for (const item of items) {
     await client.deleteItem(workspaceId, item.id).then(
       () => result.deleted.push(`${item.type} "${item.displayName}"`),

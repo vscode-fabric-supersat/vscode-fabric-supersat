@@ -2,7 +2,7 @@ import type * as vscode from 'vscode';
 import type { FabricAuth } from '../auth/service';
 import type { FabricClient } from '../fabric/client';
 import type { ItemsCache } from '../items/itemsCache';
-import type { NotebookSettings } from '../notebooks/notebookSettings';
+import type { ItemSettings } from '../items/itemSettings';
 import type { WorkspaceService } from '../workspace/service';
 
 /** Shared services created once at activation and handed to every feature. */
@@ -18,12 +18,13 @@ export interface Services {
    */
   readonly workspace: WorkspaceService;
   /**
-   * The project's committed `src/fabric-supersat.yaml`: `notebookSettings.read()` gives the
-   * notebook reference settings in effect (the file's values over the VS Code settings), and
-   * `notebookSettings.readPythonVersion()` the Python version for new Python notebooks.
-   * Commands that write or upload notebooks call `notebookSettings.createFile()` first.
+   * The project's committed `src/fabric-supersat.yaml`: `itemSettings.readNotebooks()` gives the
+   * notebook reference settings in effect (the file's values over the VS Code settings),
+   * `itemSettings.readDataflows()` the dataflow ones, and
+   * `itemSettings.readPythonVersion()` the Python version for new Python notebooks.
+   * Commands that write or upload notebooks or dataflows call `itemSettings.createFile()` first.
    */
-  readonly notebookSettings: NotebookSettings;
+  readonly itemSettings: ItemSettings;
   /**
    * Every workspace's items and folders, as last listed from Fabric (see `items/itemsCache.ts`):
    * for pickers and for naming the IDs in notebook headers. `items.workspaces()` gives it,

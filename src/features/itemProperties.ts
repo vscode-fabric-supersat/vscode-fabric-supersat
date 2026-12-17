@@ -3,7 +3,7 @@
  * upload to apply in Fabric:
  *
  * - "Add Item Description" / "Remove Item Description" and "Add Item Folder" / "Remove Item
- *   Folder": `description` and `folder` in a notebook's or environment's `<Name>.yaml`.
+ *   Folder": `description` and `folder` in a notebook's, environment's or dataflow's `<Name>.yaml`.
  * - "Add Notebook Default Lakehouse" / "Remove Notebook Default Lakehouse" and "Add Notebook
  *   Other Lakehouse" / "Remove Notebook Other Lakehouse": the lakehouses in a notebook's `.py`
  *   header (its `.ipynb` follows; see `notebooks/lakehouses.ts`).
@@ -34,7 +34,8 @@ import {
   workspacesNamed,
 } from '../items/cache';
 import type { ItemsCache } from '../items/itemsCache';
-import { type ItemKind, ITEM_KINDS } from '../items/kinds';
+import { type ItemKind, ITEM_KINDS, KINDS_LISTED } from '../items/kinds';
+import { dataflowFiles, dataflowFilesFor, listLocalDataflows, NEW_DATAFLOW_PROPERTIES_FILE } from '../dataflows/files';
 import { formatFolderPath, folderLabel, folderPathsOf, parseFolderPath } from '../notebooks/folders';
 import {
   isNotebookContent,
@@ -93,7 +94,7 @@ const TITLES = {
 
 export const itemProperties: Feature = {
   name: 'itemProperties',
-  activate(context, { workspace: selected, notebookSettings, items: cache }) {
+  activate(context, { workspace: selected, itemSettings, items: cache }) {
     const selectedWorkspace = () => ({ id: selected.selectedId, name: selected.selected?.name });
 
     /** Registers a command that reports its errors under its title. */
@@ -457,7 +458,7 @@ export const itemProperties: Feature = {
       if ((await readText(files.py)) !== py) {
         throw new ActionNeededError(`${vscode.workspace.asRelativePath(files.py)} changed while you were choosing. Run the command again.`);
       }
-      await notebookSettings.createFile();
+      await itemSettings.createFile();
       await writeNotebookPy(files, next);
       // An all-zeros workspace ID is the notebook's own: the one it's uploaded to.
       const { unnamed } = await writeReferenceNames(files, next, cache, selected.selectedId);
@@ -472,7 +473,7 @@ export const itemProperties: Feature = {
 /** An item whose `<Name>.yaml` the property commands edit. */
 interface LocalItem {
   readonly kind: ItemKind;
-  /** "notebook" or "environment". */
+  /** The kind's label, e.g. "notebook". */
   readonly label: string;
   readonly name: string;
   readonly root: vscode.Uri;
@@ -481,9 +482,36 @@ interface LocalItem {
   readonly template: string;
 }
 
+/** Each kind's `<Name>.yaml`, its template, the item a URI belongs to, and the items in `src/`: a kind can't be added without one. */
+const LOCAL_ITEMS: Readonly<Record<ItemKind, {
+  properties(root: vscode.Uri, name: string): vscode.Uri;
+  readonly template: string;
+  nameFor(root: vscode.Uri, uri: vscode.Uri): string | undefined;
+  list(root: vscode.Uri): Promise<readonly { name: string }[]>;
+}>> = {
+  notebook: {
+    properties: (root, name) => notebookFiles(root, name).properties,
+    template: NEW_PROPERTIES_FILE,
+    nameFor: notebookNameFor,
+    list: listLocalNotebooks,
+  },
+  environment: {
+    properties: (root, name) => environmentFiles(root, name).properties,
+    template: NEW_ENVIRONMENT_PROPERTIES_FILE,
+    nameFor: (root, uri) => environmentFilesFor(root, uri)?.name,
+    list: listLocalEnvironments,
+  },
+  dataflow: {
+    properties: (root, name) => dataflowFiles(root, name).properties,
+    template: NEW_DATAFLOW_PROPERTIES_FILE,
+    nameFor: (root, uri) => dataflowFilesFor(root, uri)?.name,
+    list: listLocalDataflows,
+  },
+};
+
 function localItem(root: vscode.Uri, kind: ItemKind, name: string): LocalItem {
-  const properties = kind === 'notebook' ? notebookFiles(root, name).properties : environmentFiles(root, name).properties;
-  return { kind, label: ITEM_KINDS[kind].label, name, root, properties, template: kind === 'notebook' ? NEW_PROPERTIES_FILE : NEW_ENVIRONMENT_PROPERTIES_FILE };
+  const { properties, template } = LOCAL_ITEMS[kind];
+  return { kind, label: ITEM_KINDS[kind].label, name, root, properties: properties(root, name), template };
 }
 
 /** The item `arg` (an Explorer or editor URI) or the active editor's file belongs to, or one picked from `src/`. */
@@ -491,26 +519,23 @@ async function itemFor(arg: unknown, title: string): Promise<LocalItem | undefin
   const root = requireProjectRoot('edit item properties in');
   const uri = arg instanceof vscode.Uri ? arg : activeUri();
   if (uri) {
-    const environment = environmentFilesFor(root, uri);
-    if (environment) {
-      return localItem(root, 'environment', environment.name);
-    }
-    const notebook = notebookNameFor(root, uri);
-    if (notebook) {
-      return localItem(root, 'notebook', notebook);
+    for (const { kind } of KINDS_LISTED) {
+      const name = LOCAL_ITEMS[kind].nameFor(root, uri);
+      if (name) {
+        return localItem(root, kind, name);
+      }
     }
   }
-  const items = [
-    ...(await listLocalNotebooks(root)).map((f) => localItem(root, 'notebook', f.name)),
-    ...(await listLocalEnvironments(root)).map((f) => localItem(root, 'environment', f.name)),
-  ].sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
+  const items = (await Promise.all(KINDS_LISTED.map(async ({ kind }) => (await LOCAL_ITEMS[kind].list(root)).map((f) => localItem(root, kind, f.name)))))
+    .flat()
+    .sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
   if (!items.length) {
-    notify('info', 'No notebooks or environments in src/.');
+    notify('info', `No ${KINDS_LISTED.map((k) => k.plural).join(' or ')} in src/.`);
     return undefined;
   }
   const picked = await vscode.window.showQuickPick(
     items.map((item) => ({ label: item.name, description: item.label, item })),
-    { title: `Fabric: ${title}`, placeHolder: 'Select a notebook or environment', matchOnDescription: true },
+    { title: `Fabric: ${title}`, placeHolder: `Select a ${KINDS_LISTED.map((k) => k.label).join(' or ')}`, matchOnDescription: true },
   );
   return picked?.item;
 }

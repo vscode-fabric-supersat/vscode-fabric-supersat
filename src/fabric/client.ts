@@ -319,13 +319,54 @@ export class FabricClient {
 
   /** A notebook's content. Omit `format` for Fabric's Git format (`notebook-content.py`). */
   getNotebookDefinition(workspaceId: string, notebookId: string, format?: 'ipynb'): Promise<ItemDefinition> {
-    const query = format ? `?format=${format}` : '';
-    return this.getDefinition(`${this.notebookUrl(workspaceId, notebookId)}/getDefinition${query}`, 'notebook');
+    return this.getItemDefinition(workspaceId, 'notebook', notebookId, format);
   }
 
   /** Environments in a workspace, including those in nested folders. */
   listEnvironments(workspaceId: string): Promise<Item[]> {
-    return this.listItems(workspaceId, 'Environment');
+    return this.listItemsOfKind(workspaceId, 'environment');
+  }
+
+  /** Items of one kind in a workspace, including those in nested folders. */
+  listItemsOfKind(workspaceId: string, kind: ItemKind): Promise<Item[]> {
+    return this.listItems(workspaceId, ITEM_KINDS[kind].fabricType);
+  }
+
+  /** An item's definition (a long-running operation), through its kind's API; `format` as the kind's API takes it. */
+  getItemDefinition(workspaceId: string, kind: ItemKind, itemId: string, format?: string): Promise<ItemDefinition> {
+    const query = format ? `?format=${format}` : '';
+    return this.getDefinition(`${this.itemUrl(workspaceId, kind, itemId)}/getDefinition${query}`, ITEM_KINDS[kind].label);
+  }
+
+  /** Replaces an item's definition, through its kind's API. */
+  async updateItemDefinition(workspaceId: string, kind: ItemKind, itemId: string, definition: ItemDefinition): Promise<void> {
+    await this.send('POST', `${this.itemUrl(workspaceId, kind, itemId)}/updateDefinition`, { definition });
+  }
+
+  /**
+   * Creates an item through its kind's API, with its definition (if given), description and
+   * folder. Not retried on passing faults, since Fabric may have created it anyway: uploading
+   * again finds it by name.
+   */
+  createItem<T = Item>(
+    workspaceId: string,
+    kind: ItemKind,
+    displayName: string,
+    definition: ItemDefinition | undefined,
+    description?: string,
+    folderId?: string,
+  ): Promise<T> {
+    return this.send<T>(
+      'POST',
+      `${this.workspaceUrl(workspaceId)}/${ITEM_KINDS[kind].apiPath}`,
+      {
+        displayName,
+        ...(description ? { description } : {}),
+        ...(folderId ? { folderId } : {}),
+        ...(definition ? { definition } : {}),
+      },
+      { retryTransient: false },
+    );
   }
 
   /**
@@ -334,10 +375,7 @@ export class FabricClient {
    * ([Microsoft: Environment definition](https://learn.microsoft.com/rest/api/fabric/articles/item-management/definitions/environment-definition)).
    */
   getEnvironmentDefinition(workspaceId: string, environmentId: string): Promise<ItemDefinition> {
-    return this.getDefinition(
-      `${this.itemUrl(workspaceId, 'environment', environmentId)}/getDefinition`,
-      'environment',
-    );
+    return this.getItemDefinition(workspaceId, 'environment', environmentId);
   }
 
   /**
@@ -352,22 +390,12 @@ export class FabricClient {
     description?: string,
     folderId?: string,
   ): Promise<Item> {
-    return this.send<Item>(
-      'POST',
-      `${this.workspaceUrl(workspaceId)}/environments`,
-      {
-        displayName,
-        ...(description ? { description } : {}),
-        ...(folderId ? { folderId } : {}),
-        ...(definition ? { definition } : {}),
-      },
-      { retryTransient: false },
-    );
+    return this.createItem(workspaceId, 'environment', displayName, definition, description, folderId);
   }
 
   /** Replaces an environment's definition: its saved state in Fabric, which still has to be published to take effect. */
   async updateEnvironmentDefinition(workspaceId: string, environmentId: string, definition: ItemDefinition): Promise<void> {
-    await this.send('POST', `${this.itemUrl(workspaceId, 'environment', environmentId)}/updateDefinition`, { definition });
+    await this.updateItemDefinition(workspaceId, 'environment', environmentId, definition);
   }
 
   /**
@@ -404,7 +432,7 @@ export class FabricClient {
 
   /** Replaces a notebook's content. */
   async updateNotebookDefinition(workspaceId: string, notebookId: string, definition: ItemDefinition): Promise<void> {
-    await this.send('POST', `${this.notebookUrl(workspaceId, notebookId)}/updateDefinition`, { definition });
+    await this.updateItemDefinition(workspaceId, 'notebook', notebookId, definition);
   }
 
   /**
@@ -419,12 +447,7 @@ export class FabricClient {
     description?: string,
     folderId?: string,
   ): Promise<Notebook> {
-    return this.send<Notebook>(
-      'POST',
-      `${this.baseUrl}/workspaces/${encodeURIComponent(workspaceId)}/notebooks`,
-      { displayName, ...(description ? { description } : {}), ...(folderId ? { folderId } : {}), definition },
-      { retryTransient: false },
-    );
+    return this.createItem<Notebook>(workspaceId, 'notebook', displayName, definition, description, folderId);
   }
 
   /**
@@ -471,10 +494,6 @@ export class FabricClient {
   async deleteItem(workspaceId: string, kind: ItemKind, itemId: string): Promise<void> {
     // Fabric documents only 200, but a 202 is followed rather than taken as done.
     await this.send('DELETE', this.itemUrl(workspaceId, kind, itemId));
-  }
-
-  private notebookUrl(workspaceId: string, notebookId: string): string {
-    return this.itemUrl(workspaceId, 'notebook', notebookId);
   }
 
   /** An item's URL in its kind's API, e.g. `/workspaces/{id}/environments/{id}`. */

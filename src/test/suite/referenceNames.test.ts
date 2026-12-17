@@ -39,7 +39,7 @@ import { readEnvironment } from '../../notebooks/environment';
 import { ReferenceMapper } from '../../notebooks/references';
 import { checkNotebookNames } from '../../features/notebookNames';
 import type { ItemsCache } from '../../items/itemsCache';
-import type { NotebookSettings } from '../../notebooks/notebookSettings';
+import type { ItemSettings } from '../../items/itemSettings';
 import { applyReferences, downloadNotebook } from '../../notebooks/transfer';
 import { toBase64 } from '../../util/base64';
 import { FABRIC_CICD_EXAMPLE_PY, FABRIC_CICD_HELLO_WORLD_PY } from './fixtures/fabricSamples';
@@ -192,7 +192,7 @@ suite('Reference names in <Name>.yaml', () => {
     const cache = lookup(CACHE);
     const services = {
       cache: { ...cache, refresh: async () => undefined, refreshWorkspace: async () => undefined } as unknown as ItemsCache,
-      notebookSettings: {} as NotebookSettings,
+      itemSettings: {} as ItemSettings,
       ownWorkspaceId: () => undefined,
     };
     await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(files().py, '..'));

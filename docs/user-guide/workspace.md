@@ -43,17 +43,17 @@ workspace:
   name: "Sales (dev)"
 ```
 
-With Red Hat's [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml), the file gets autocomplete and warnings. A file with a YAML error is ignored, and never overwritten. The settings shared with the project are in the committed [`src/fabric-supersat.yaml`](notebooks.md#project-settings) instead.
+With Red Hat's [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml), the file gets autocomplete and warnings. A file with a YAML error is ignored, and never overwritten. The settings shared with the project are in the committed [`src/fabric-supersat.yaml`](settings.md#item-settings) instead.
 
 ## Workspace Information
 
 `Fabric Supersat: Refresh Workspace Information` saves what Fabric reports about the selected workspace in `.fabric-supersat/workspaces/<Workspace Name>/`, one folder per workspace:
 
-- `<Workspace Name>.md`, a readable report that opens when the command finishes (see `fabric-supersat.reports.openWhenDone`). It has summaries (item counts, notebooks by language, how notebooks and environments compare with `src/`), then the workspace and its Git connection, the folder tree, and each item type: notebooks with their language, lakehouses, environment and comparison; lakehouses' connection strings, OneLake paths and tables; warehouses' connection strings; environments' publish state and comparison. Then member roles (unless `fabric-supersat.metadata.includeMemberRoles` is off), Spark settings, and copyable lists. Anything Fabric won't show you is listed under **Not available**.
+- `<Workspace Name>.md`, a readable report that opens when the command finishes (see `fabric-supersat.reports.openWhenDone`). It has summaries (item counts, notebooks by language, how notebooks, environments and dataflows compare with `src/`), then the workspace and its Git connection, the folder tree, and each item type: notebooks with their language, lakehouses, environment and comparison; lakehouses' connection strings, OneLake paths and tables; warehouses' connection strings; environments' publish state and comparison; dataflows' comparison. Then member roles (unless `fabric-supersat.metadata.includeMemberRoles` is off), Spark settings, and copyable lists. Anything Fabric won't show you is listed under **Not available**.
 - `<Workspace Name>.json`, the same data for other tools.
-- `notebooks-cache/` and `environments-cache/`, each item as fetched, for the [compare all commands](sync-and-compare.md#comparing-with-a-workspace).
+- `notebooks-cache/`, `environments-cache/` and `dataflows-cache/`, each item as fetched, for the [compare all commands](sync-and-compare.md#comparing-with-a-workspace).
 
-**Notebook details** and **Environment details**, ticked by default, fetch each item's content to fill in the report, which is slower on large workspaces. They also replace the notebook and environment caches, and update the sync state for [Upload Changed](notebooks.md#upload-changed): an item found the same as Fabric's counts as unchanged.
+**Notebook details**, **Environment details** and **Dataflow details**, ticked by default, fetch each item's content to fill in the report, which is slower on large workspaces. They also replace the notebook, environment and dataflow caches, and update the sync state for [Upload Changed](notebooks.md#upload-changed): an item found the same as Fabric's counts as unchanged.
 
 The files are for reading only: no command acts on an ID read from them. The command also refreshes the [items cache](#items-cache).
 

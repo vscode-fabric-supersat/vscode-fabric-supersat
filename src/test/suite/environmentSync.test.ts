@@ -195,13 +195,13 @@ suite('Environment compare and sync', () => {
     // A refresh cancelled before reaching one keeps its previous version, and says so.
     const sources = cachedEnvironmentSources((await readEnvironmentCache(root, 'Sales'))!);
     const result = await writeEnvironmentCache(root, 'Sales', [
-      ...sources.filter((s) => s.environment.displayName !== 'Changed'),
-      { environment: { id: 'e2', displayName: 'Changed' }, error: CANCELLED_ENVIRONMENT, cancelled: true },
-      { environment: { id: 'e7', displayName: 'Later' }, error: CANCELLED_ENVIRONMENT, cancelled: true },
+      ...sources.filter((s) => s.item.displayName !== 'Changed'),
+      { item: { id: 'e2', displayName: 'Changed' }, error: CANCELLED_ENVIRONMENT, cancelled: true },
+      { item: { id: 'e7', displayName: 'Later' }, error: CANCELLED_ENVIRONMENT, cancelled: true },
     ]);
     assert.deepStrictEqual(result, { kept: ['Changed'], missing: ['Later'] });
     assert.strictEqual(new TextDecoder().decode((await entry('Changed'))!.files![0].bytes), DEFAULT_SPARK_COMPUTE);
-    assert.strictEqual(cachedEnvironmentSources((await readEnvironmentCache(root, 'Sales'))!).find((s) => s.environment.displayName === 'Later')?.cancelled, true);
+    assert.strictEqual(cachedEnvironmentSources((await readEnvironmentCache(root, 'Sales'))!).find((s) => s.item.displayName === 'Later')?.cancelled, true);
   });
 
   test('plans like notebooks in each direction; not fetched is left alone', async () => {

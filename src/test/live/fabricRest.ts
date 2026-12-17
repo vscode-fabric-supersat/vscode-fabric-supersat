@@ -298,6 +298,24 @@ export class LiveFabric {
     });
   }
 
+  /** A dataflow's definition parts (`queryMetadata.json`, `mashup.pq`, …), decoded. */
+  dataflowDefinition(workspaceId: string, id: string): Promise<Parts> {
+    return this.definition(`/workspaces/${workspaceId}/dataflows/${id}`);
+  }
+
+  /** Creates a dataflow, with definition parts if given. */
+  createDataflow(workspaceId: string, displayName: string, parts?: Parts): Promise<Item> {
+    return this.create(workspaceId, 'Dataflow', displayName, `/workspaces/${workspaceId}/dataflows`, {
+      displayName,
+      ...(parts ? { definition: { parts: encode(parts) } } : {}),
+    });
+  }
+
+  /** Replaces a dataflow's whole definition (so sending it again is safe). */
+  async updateDataflow(workspaceId: string, id: string, parts: Parts): Promise<void> {
+    await this.api('POST', `/workspaces/${workspaceId}/dataflows/${id}/updateDefinition`, { definition: { parts: encode(parts) } }, { retryFaults: true });
+  }
+
   /**
    * A lakehouse's SQL analytics endpoint, once Fabric has made it. From the lakehouse's
    * `sqlEndpointProperties`, or else the workspace's endpoint item of the lakehouse's name (seen
@@ -322,6 +340,10 @@ export class LiveFabric {
 
   createLakehouse(workspaceId: string, displayName: string): Promise<Item> {
     return this.create(workspaceId, 'Lakehouse', displayName, `/workspaces/${workspaceId}/lakehouses`, { displayName });
+  }
+
+  createWarehouse(workspaceId: string, displayName: string): Promise<Item> {
+    return this.create(workspaceId, 'Warehouse', displayName, `/workspaces/${workspaceId}/warehouses`, { displayName });
   }
 
   /**

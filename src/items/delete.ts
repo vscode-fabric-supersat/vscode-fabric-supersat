@@ -35,7 +35,7 @@ export function deleteItems(
     try {
       await client.deleteItem(workspaceId, kind, item.id);
     } catch (caught) {
-      const err = kind === 'environment' ? explainEnvironmentRefusal(caught) : caught;
+      const err = DELETE_REFUSALS[kind]?.(caught) ?? caught;
       if (workspaceName) {
         recordHistory({ action: 'delete', kind, item: item.displayName, workspace: workspaceName, result: 'failed', error: message(err) });
       }
@@ -79,6 +79,14 @@ export function explainEnvironmentRefusal(err: unknown): unknown {
       'attach the notebooks that use it to another environment (or none), and change the workspace\'s default environment if it is this one, then delete it again.',
   );
 }
+
+/**
+ * Per kind, how to explain Fabric refusing to delete one of its items (e.g. an environment in
+ * use), or the error unchanged. Kinds without an entry report Fabric's error as it is.
+ */
+const DELETE_REFUSALS: Partial<Record<ItemKind, (err: unknown) => unknown>> = {
+  environment: explainEnvironmentRefusal,
+};
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

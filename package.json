@@ -27,7 +27,7 @@
     "virtualWorkspaces": true,
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode, the folder's .fabric-supersat/settings.yaml isn't used: the selected Fabric workspace comes from your user settings until you trust the folder. The notebook settings in src/fabric-supersat.yaml apply in every mode, like the notebook files, and a notebook's two files are still kept in sync."
+      "description": "In Restricted Mode, the folder's .fabric-supersat/settings.yaml isn't used: the selected Fabric workspace comes from your user settings until you trust the folder. The item settings in src/fabric-supersat.yaml apply in every mode, like the item files, and a notebook's two files are still kept in sync."
     }
   },
   "contributes": {
@@ -135,6 +135,61 @@
       {
         "command": "fabric-supersat.deleteAllEnvironments",
         "title": "Delete All Environments in Workspace",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.downloadDataflow",
+        "title": "Download Dataflow",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.downloadAllDataflows",
+        "title": "Download All Dataflows",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.uploadDataflow",
+        "title": "Upload Dataflow",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.uploadAllDataflows",
+        "title": "Upload All Dataflows",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.compareDataflowWithWorkspace",
+        "title": "Compare Dataflow with Workspace",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.compareAllDataflowsWithWorkspace",
+        "title": "Compare All Dataflows with Workspace",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.newDataflow",
+        "title": "Create New Dataflow",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.deleteDataflow",
+        "title": "Delete Dataflow",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.deleteAllDataflows",
+        "title": "Delete All Dataflows in Workspace",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.useCurrentWorkspaceForDataflow",
+        "title": "Use Current Workspace for Dataflow Destinations",
+        "category": "Fabric Supersat"
+      },
+      {
+        "command": "fabric-supersat.useCurrentWorkspaceForAllDataflows",
+        "title": "Use Current Workspace for All Dataflow Destinations",
         "category": "Fabric Supersat"
       },
       {
@@ -434,7 +489,7 @@
         {
           "submenu": "fabric-supersat.itemMenu",
           "group": "7_modification@98",
-          "when": "resourcePath =~ /[\\\\/]src[\\\\/](Notebooks|Environments)[\\\\/][^\\\\/]+([\\\\/].*)?$/ || resourcePath =~ /[\\\\/]\\.fabric-supersat[\\\\/](Notebooks|fabric-de[\\\\/][^\\\\/]+[\\\\/]SynapseNotebook[\\\\/][^\\\\/]+)[\\\\/]([^\\\\/]+)[\\\\/]\\2\\.ipynb$/"
+          "when": "resourcePath =~ /[\\\\/]src[\\\\/](Notebooks|Environments|Dataflows)[\\\\/][^\\\\/]+([\\\\/].*)?$/ || resourcePath =~ /[\\\\/]\\.fabric-supersat[\\\\/](Notebooks|fabric-de[\\\\/][^\\\\/]+[\\\\/]SynapseNotebook[\\\\/][^\\\\/]+)[\\\\/]([^\\\\/]+)[\\\\/]\\2\\.ipynb$/"
         }
       ],
       "editor/title": [
@@ -455,6 +510,11 @@
         }
       ],
       "fabric-supersat.itemMenu": [
+        {
+          "command": "fabric-supersat.useCurrentWorkspaceForDataflow",
+          "group": "3_dataflow@1",
+          "when": "resourcePath =~ /[\\\\/]src[\\\\/]Dataflows[\\\\/][^\\\\/]+([\\\\/].*)?$/"
+        },
         {
           "command": "fabric-supersat.addItemDescription",
           "group": "1_properties@1"
@@ -515,7 +575,7 @@
       },
       {
         "fileMatch": "**/src/fabric-supersat.yaml",
-        "url": "./schemas/notebook-settings.schema.json"
+        "url": "./schemas/fabric-supersat-settings.schema.json"
       },
       {
         "fileMatch": "**/src/Notebooks/*/*.yaml",
@@ -524,6 +584,10 @@
       {
         "fileMatch": "**/src/Environments/*/*.yaml",
         "url": "./schemas/environment.schema.json"
+      },
+      {
+        "fileMatch": "**/src/Dataflows/*/*.yaml",
+        "url": "./schemas/dataflow.schema.json"
       }
     ],
     "configuration": {
@@ -539,7 +603,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Keep diagnostic files in the project's `.fabric-supersat` folder (git-ignored): `diagnostics/requests.jsonl` (each Fabric request's timing, never tokens or contents), `diagnostics/fabric-supersat.log` (a copy of the Output channel) and `diagnostics/history.jsonl` (each notebook or environment downloaded, uploaded, deleted in Fabric or published). Each file is capped in size. Nothing is written until the folder exists."
+          "markdownDescription": "Keep diagnostic files in the project's `.fabric-supersat` folder (git-ignored): `diagnostics/requests.jsonl` (each Fabric request's timing, never tokens or contents), `diagnostics/fabric-supersat.log` (a copy of the Output channel) and `diagnostics/history.jsonl` (each notebook, environment or dataflow downloaded, uploaded, deleted in Fabric or published). Each file is capped in size. Nothing is written until the folder exists."
         },
         "fabric-supersat.reports.openWhenDone": {
           "type": "boolean",
@@ -551,7 +615,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Open what **Download Notebook** downloaded (the notebook's `.ipynb`, or the file you had open when it downloaded that notebook) and show what **Download Environment** downloaded in the Explorer, when they finish. Turn off to get a notification with an **Open Notebook** or **Show in Explorer** button instead. **Download All Notebooks** and **Download All Environments** don't open anything either way."
+          "markdownDescription": "Open what **Download Notebook** downloaded (the notebook's `.ipynb`, or the file you had open when it downloaded that notebook) and show what **Download Environment** or **Download Dataflow** downloaded in the Explorer, when they finish. Turn off to get a notification with an **Open Notebook** or **Show in Explorer** button instead. **Download All Notebooks**, **Download All Environments** and **Download All Dataflows** don't open anything either way."
         },
         "fabric-supersat.metadata.includeMemberRoles": {
           "type": "boolean",
@@ -599,6 +663,28 @@
           "default": "replace",
           "scope": "window",
           "markdownDescription": "What uploading a notebook does with its environment (`environmentId` and `workspaceId` under `environment` in the notebook's header), so the same files can be uploaded to several workspaces (e.g. Dev, Test and Prod), as Microsoft's fabric-cicd does. Changed IDs are uploaded; the local files keep their IDs unless you choose, when uploading, to write the new ones to them too, so source control shows them, to commit or revert. The project's `src/fabric-supersat.yaml`, committed with the notebooks, overrides this (`notebooks.upload.environment`), and is created with this setting's value. See [Lakehouses and environments in other workspaces](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/notebooks#lakehouses-and-environments-in-other-workspaces)."
+        },
+        "fabric-supersat.dataflows.upload.lakehouses": {
+          "type": "string",
+          "enum": ["replace", "keep"],
+          "enumDescriptions": [
+            "Point each lakehouse the dataflow reads from or loads into at the lakehouse with the same name in the workspace you upload to, in what is uploaded. Warns if that workspace has no lakehouse with that name.",
+            "Upload the lakehouse references exactly as they are in the file."
+          ],
+          "default": "replace",
+          "scope": "window",
+          "markdownDescription": "What uploading a dataflow does with the lakehouse IDs (and their workspace IDs) in its `mashup.pq`, for its sources and data destinations, so the same files can be uploaded to several workspaces (e.g. Dev, Test and Prod), as Microsoft's fabric-cicd does by find and replace. The local files keep their IDs. The project's `src/fabric-supersat.yaml` overrides this (`dataflows.upload.lakehouses`). See [Lakehouses and Warehouses](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#lakehouses-and-warehouses)."
+        },
+        "fabric-supersat.dataflows.upload.warehouses": {
+          "type": "string",
+          "enum": ["replace", "keep"],
+          "enumDescriptions": [
+            "Point each warehouse the dataflow reads from or loads into at the warehouse with the same name in the workspace you upload to, in what is uploaded. Warns if that workspace has no warehouse with that name.",
+            "Upload the warehouse references exactly as they are in the file."
+          ],
+          "default": "replace",
+          "scope": "window",
+          "markdownDescription": "What uploading a dataflow does with the warehouse IDs (and their workspace IDs) in its `mashup.pq`, for its sources and data destinations, so the same files can be uploaded to several workspaces (e.g. Dev, Test and Prod), as Microsoft's fabric-cicd does by find and replace. The local files keep their IDs. The project's `src/fabric-supersat.yaml` overrides this (`dataflows.upload.warehouses`). See [Lakehouses and Warehouses](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#lakehouses-and-warehouses)."
         }
       }
     },
@@ -626,6 +712,8 @@
     "test:live": "node scripts/live-results.mjs run live vscode-test --config .vscode-test-live.mjs",
     "pretest:live-update-fixtures": "npm run compile-tests",
     "test:live-update-fixtures": "node scripts/live-results.mjs run live-fixtures node out/test/live/fixtures/update.js",
+    "pretest:live-export-manual": "npm run compile-tests",
+    "test:live-export-manual": "node out/test/live/fixtures/manual.js",
     "pretest:live-portal": "npm run compile-tests",
     "test:live-portal": "node scripts/live-results.mjs run live-portal node out/test/live/portal/update.js",
     "pretest:live-web": "npm run compile-tests && npm run compile",

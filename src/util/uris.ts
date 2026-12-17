@@ -27,3 +27,8 @@ export function pathBelow(folder: vscode.Uri, uri: vscode.Uri): string | undefin
   }
   return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : undefined;
 }
+
+/** Whether `uri` is inside `folder` (below it, not the folder itself): `pathBelow`, for filtering open documents and tabs. */
+export function isInFolder(folder: vscode.Uri, uri: vscode.Uri | undefined): boolean {
+  return !!uri && !!pathBelow(folder, uri);
+}

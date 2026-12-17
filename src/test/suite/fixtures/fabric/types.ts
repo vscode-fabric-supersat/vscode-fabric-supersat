@@ -28,3 +28,8 @@ export interface NotebookFixture extends Fixture {
 export interface EnvironmentFixture extends Fixture {
   parts: Readonly<Record<string, string>>;
 }
+
+/** A dataflow: its definition parts by path (`queryMetadata.json`, `mashup.pq`; `.platform` left out), as Fabric exports them. */
+export interface DataflowFixture extends Fixture {
+  parts: Readonly<Record<string, string>>;
+}

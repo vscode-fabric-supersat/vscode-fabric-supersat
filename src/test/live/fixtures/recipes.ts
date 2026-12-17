@@ -13,6 +13,9 @@
 // portal by `npm run test:live-portal` (src/test/live/portal/), each also made through the
 // API as its twin (`apiTwin`), so the run can report how the two exports differ.
 
+import { numberedPlaceholder } from './sanitise';
+import { PREFIX } from '../safety';
+
 export type Language = 'pyspark' | 'python3.11' | 'python3.12' | 'sparksql' | 'scala' | 'sparkr' | 'tsql';
 
 export interface Cell {
@@ -61,7 +64,24 @@ export interface EnvironmentRecipe {
   parts?: Record<string, string>;
 }
 
-export type Recipe = NotebookRecipe | EnvironmentRecipe;
+/**
+ * A dataflow (Dataflow Gen2 with CI/CD support): its definition parts are text the recipe
+ * writes, with the IDs of what the runner made (`Made`), so they're functions of it.
+ */
+export interface DataflowRecipe {
+  kind: 'dataflow';
+  name: string;
+  /** Made in the portal (`npm run test:live-portal`); else through the API. */
+  portal?: true;
+  /** What it's made with, for a person (its fixture's recipe). */
+  about: string;
+  /** The definition parts it's created with; none: as Fabric makes a new dataflow. */
+  parts?: (made: Made) => Record<string, string>;
+  /** Then its whole definition replaced by these (one update), if given. */
+  update?: { about: string; parts: (made: Made) => Record<string, string> };
+}
+
+export type Recipe = NotebookRecipe | EnvironmentRecipe | DataflowRecipe;
 
 /** What the runner made for the recipes to refer to: IDs and names, as Fabric gave them. */
 export interface Made {
@@ -71,6 +91,8 @@ export interface Made {
   endpointId: string;
   environmentId: string;
   environmentName: string;
+  /** A warehouse in Dev, for dataflows to refer to. */
+  warehouse: { id: string; name: string };
 }
 
 interface LanguageInfo {
@@ -139,6 +161,102 @@ spark_conf:
 runtime_version: 1.3
 `;
 
+/**
+ * A dataflow's parts that refer to the runner's lakehouse and warehouse by ID, as a dataflow
+ * made in the portal would: a number parameter (`rows`), a query reading the main lakehouse's
+ * `sales` table, and one navigating to the warehouse; the first two in a query group.
+ * `queryMetadata.json` sends every key, defaults included, to show which ones Fabric keeps.
+ */
+function dataflowParts(made: Made, rows: number): Record<string, string> {
+  // Placeholder-shaped already, so sanitising keeps them.
+  const group = numberedPlaceholder('query', 1);
+  const query = (n: number) => numberedPlaceholder('query', n + 1);
+  const metadata = {
+    formatVersion: '202502',
+    computeEngineSettings: { allowFastCopy: true },
+    name: 'References',
+    queryGroups: [{ id: group, name: 'Inputs', description: '', parentId: null, order: 0 }],
+    documentLocale: 'en-US',
+    gatewayObjectId: null,
+    queriesMetadata: {
+      Rows: { queryId: query(1), queryName: 'Rows', queryGroupId: group, isHidden: false, loadEnabled: false },
+      Sales: { queryId: query(2), queryName: 'Sales', queryGroupId: group, isHidden: false, loadEnabled: true },
+      Warehouse: { queryId: query(3), queryName: 'Warehouse', queryGroupId: null, isHidden: false, loadEnabled: false },
+    },
+    connections: [],
+    fastCombine: false,
+    allowNativeQueries: true,
+    skipAutomaticTypeAndHeaderDetection: false,
+    parametric: false,
+  };
+  const mashup = [
+    'section Section1;',
+    `shared Rows = ${rows} meta [IsParameterQuery = true, IsParameterQueryRequired = true, Type = type number];`,
+    'shared Sales = let',
+    '  Source = Lakehouse.Contents([]),',
+    `  #"Navigation 1" = Source{[workspaceId = "${made.workspaceId}"]}[Data],`,
+    `  #"Navigation 2" = #"Navigation 1"{[lakehouseId = "${made.lakehouses.main.id}"]}[Data],`,
+    '  #"Navigation 3" = #"Navigation 2"{[Id = "sales", ItemKind = "Table"]}[Data],',
+    '  #"Kept first rows" = Table.FirstN(#"Navigation 3", Rows)',
+    'in',
+    '  #"Kept first rows";',
+    'shared Warehouse = let',
+    '  Source = Fabric.Warehouse([]),',
+    `  #"Navigation 1" = Source{[workspaceId = "${made.workspaceId}"]}[Data],`,
+    `  #"Navigation 2" = #"Navigation 1"{[warehouseId = "${made.warehouse.id}"]}[Data]`,
+    'in',
+    '  #"Navigation 2";',
+    '',
+  ].join('\n');
+  return { 'queryMetadata.json': `${JSON.stringify(metadata, undefined, 2)}\n`, 'mashup.pq': mashup };
+}
+
+/**
+ * A dataflow with a lakehouse and a warehouse data destination, as Microsoft's Data destinations
+ * page writes a destination: a hidden `<Query>_DataDestination` query navigating to the table,
+ * and a `DataDestinations` attribute on the query pointing at it. The page shows only a
+ * lakehouse; the warehouse one follows it with `Fabric.Warehouse` (the portal-made
+ * DATAFLOW_PORTAL_DESTINATIONS shows what the portal writes).
+ */
+function destinationParts(made: Made): Record<string, string> {
+  const query = (n: number) => numberedPlaceholder('query', n);
+  const metadata = {
+    formatVersion: '202502',
+    name: 'Destinations',
+    queriesMetadata: {
+      Orders: { queryId: query(1), queryName: 'Orders' },
+      Orders_DataDestination: { queryId: query(2), queryName: 'Orders_DataDestination', isHidden: true, loadEnabled: false },
+      Regions: { queryId: query(3), queryName: 'Regions' },
+      Regions_DataDestination: { queryId: query(4), queryName: 'Regions_DataDestination', isHidden: true, loadEnabled: false },
+    },
+  };
+  const destination = (target: string) =>
+    `[DataDestinations = {[Definition = [Kind = "Reference", QueryName = "${target}_DataDestination", IsNewTarget = true], Settings = [Kind = "Automatic", TypeSettings = [Kind = "Table"]]]}]`;
+  const mashup = [
+    'section Section1;',
+    destination('Orders'),
+    'shared Orders = #table({"Id", "Name"}, {{1, "a"}, {2, "b"}});',
+    'shared Orders_DataDestination = let',
+    '  Pattern = Lakehouse.Contents([CreateNavigationProperties = false, EnableFolding = false]),',
+    `  Navigation_1 = Pattern{[workspaceId = "${made.workspaceId}"]}[Data],`,
+    `  Navigation_2 = Navigation_1{[lakehouseId = "${made.lakehouses.main.id}"]}[Data],`,
+    '  TableNavigation = Navigation_2{[Id = "orders", ItemKind = "Table"]}?[Data]?',
+    'in',
+    '  TableNavigation;',
+    destination('Regions'),
+    'shared Regions = #table({"Id", "Region"}, {{1, "North"}});',
+    'shared Regions_DataDestination = let',
+    '  Pattern = Fabric.Warehouse([CreateNavigationProperties = false]),',
+    `  Navigation_1 = Pattern{[workspaceId = "${made.workspaceId}"]}[Data],`,
+    `  Navigation_2 = Navigation_1{[warehouseId = "${made.warehouse.id}"]}[Data],`,
+    '  TableNavigation = Navigation_2{[Schema = "dbo", Item = "regions"]}?[Data]?',
+    'in',
+    '  TableNavigation;',
+    '',
+  ].join('\n');
+  return { 'queryMetadata.json': `${JSON.stringify(metadata, undefined, 2)}\n`, 'mashup.pq': mashup };
+}
+
 export const RECIPES: readonly Recipe[] = [
   // Every language, one code cell, nothing attached.
   notebook('PYSPARK_API_ONE_CELL', 'pyspark', [code('print("hi")')]),
@@ -203,6 +321,27 @@ export const RECIPES: readonly Recipe[] = [
     kind: 'environment',
     name: 'ENVIRONMENT_API_CUSTOM_LIBRARY',
     parts: { 'Libraries/CustomLibraries/custom.py': 'def greet(name):\n    return f"Hello, {name}!"\n' },
+  },
+  // Dataflows.
+  { kind: 'dataflow', name: 'DATAFLOW_API_BLANK', about: 'no definition' },
+  {
+    kind: 'dataflow',
+    name: 'DATAFLOW_API_REFERENCES',
+    about: 'a parameter and a lakehouse query in a query group, and a warehouse query; every queryMetadata.json key sent, defaults included',
+    parts: (made) => dataflowParts(made, 5),
+  },
+  {
+    kind: 'dataflow',
+    name: 'DATAFLOW_API_DESTINATIONS',
+    about: 'a lakehouse destination as Microsoft documents it, and a warehouse destination in the same form',
+    parts: (made) => destinationParts(made),
+  },
+  {
+    kind: 'dataflow',
+    name: 'DATAFLOW_API_UPDATED',
+    about: 'the queries of DATAFLOW_API_REFERENCES',
+    parts: (made) => dataflowParts(made, 5),
+    update: { about: 'the parameter changed from 5 to 7', parts: (made) => dataflowParts(made, 7) },
   },
 ];
 
@@ -277,6 +416,9 @@ export function apiTwin(recipe: Recipe): Recipe {
   if (recipe.kind === 'environment') {
     return { kind: 'environment', name, ...(recipe.parts ? { parts: recipe.parts } : {}) };
   }
+  if (recipe.kind === 'dataflow') {
+    return { ...recipe, name, portal: undefined };
+  }
   const cells = (list: Cell[]) => list.map((c) => (c.welcome ? code(welcomeText(recipe.language)) : c));
   return {
     kind: 'notebook',
@@ -287,11 +429,61 @@ export function apiTwin(recipe: Recipe): Recipe {
   };
 }
 
-/** Every generated fixture's name: the API recipes, the portal recipes, and their twins. */
-export const FIXTURE_NAMES: ReadonlySet<string> = new Set([...RECIPES, ...PORTAL_RECIPES, ...PORTAL_RECIPES.map(apiTwin)].map((r) => r.name));
+/**
+ * A sample a person makes by hand in Dev's portal, for what the portal runner doesn't drive
+ * (a dataflow's editor), exported by `npm run test:live-export-manual`. Its items' names have
+ * the live tests' prefix, so the next live run deletes them.
+ */
+export interface ManualRecipe {
+  kind: 'dataflow';
+  name: string;
+  portal: true;
+  /** The sample's name in Dev. */
+  item: string;
+  /** The items in Dev it refers to by ID, by the placeholder role their IDs get. */
+  refers: Partial<Record<'lakehouse' | 'warehouse', { type: 'Lakehouse' | 'Warehouse'; name: string }>>;
+  /** How to make it again, for a person (its fixture's recipe); names as the fixture has them. */
+  steps: string[];
+}
+
+const ORDERS = 'let Source = #table(type table [OrderId = Int64.Type, Region = text], {{1, "North"}, {2, "South"}}) in Source';
+const REGIONS = 'let Source = #table(type table [Region = text], {{"North"}, {"South"}}) in Source';
+
+export const MANUAL_RECIPES: readonly ManualRecipe[] = [
+  {
+    kind: 'dataflow',
+    name: 'DATAFLOW_PORTAL_DESTINATIONS',
+    portal: true,
+    item: `${PREFIX}PortalDestinations`,
+    refers: {
+      lakehouse: { type: 'Lakehouse', name: `${PREFIX}DestLakehouse` },
+      warehouse: { type: 'Warehouse', name: `${PREFIX}DestWarehouse` },
+    },
+    steps: [
+      'create lakehouse "DestLakehouse" and warehouse "DestWarehouse" through the API',
+      'create a dataflow in the portal with CI/CD support: "PortalDestinations"',
+      `add blank query "Orders": ${ORDERS}`,
+      `add blank query "Regions": ${REGIONS}`,
+      'give "Orders" a lakehouse destination: "DestLakehouse", new table, automatic settings',
+      'give "Regions" a warehouse destination: "DestWarehouse", new table, automatic settings',
+      'add "Orders_CurrentWorkspace" and "Regions_CurrentWorkspace" (the same queries) with the same destinations, picked in the current workspace',
+      'save and run',
+    ],
+  },
+];
+
+/** Every generated fixture's name: the API recipes, the portal recipes, their twins, and the manual ones. */
+export const FIXTURE_NAMES: ReadonlySet<string> = new Set([...RECIPES, ...PORTAL_RECIPES, ...PORTAL_RECIPES.map(apiTwin), ...MANUAL_RECIPES].map((r) => r.name));
 
 /** The recipe as steps a person reads, kept in its fixture; names as the fixture has them. */
-export function describeRecipe(recipe: Recipe, names: Record<LakehouseRef | 'environment', string>): string[] {
+export function describeRecipe(recipe: Recipe, names: Record<LakehouseRef | 'environment' | 'warehouse', string>): string[] {
+  if (recipe.kind === 'dataflow') {
+    const where = recipe.portal ? ' in the portal' : '';
+    return [
+      `create a dataflow${where} with ${recipe.about}${recipe.parts ? `, referring to lakehouse "${names.main}" and warehouse "${names.warehouse}"` : ''}`,
+      ...(recipe.update ? [`replace its definition: ${recipe.update.about}`] : []),
+    ];
+  }
   if (recipe.kind === 'environment') {
     const parts = Object.keys(recipe.parts ?? {});
     const where = recipe.portal ? ' in the portal' : '';

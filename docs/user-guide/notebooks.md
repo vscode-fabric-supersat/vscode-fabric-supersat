@@ -26,7 +26,7 @@ A file is a notebook only if both its path and content say so: `src/Notebooks/<N
 
 ## Creating
 
-Run `Fabric Supersat: Create New Fabric Notebook`, choose **PySpark** (Python on Spark, Fabric's default) or **Python** (without Spark, quicker to start), and enter a name. A Python notebook gets the project's Python version (`notebooks.pythonVersion` in [`src/fabric-supersat.yaml`](#project-settings), else the `fabric-supersat.notebooks.pythonVersion` setting); PySpark notebooks use their Spark runtime's. Nothing is created in Fabric until you upload. An empty `src/Notebooks/<Name>/<Name>.py` made by hand works too.
+Run `Fabric Supersat: Create New Fabric Notebook`, choose **PySpark** (Python on Spark, Fabric's default) or **Python** (without Spark, quicker to start), and enter a name. A Python notebook gets the project's Python version (`notebooks.pythonVersion` in [`src/fabric-supersat.yaml`](settings.md#item-settings), else the `fabric-supersat.notebooks.pythonVersion` setting); PySpark notebooks use their Spark runtime's. Nothing is created in Fabric until you upload. An empty `src/Notebooks/<Name>/<Name>.py` made by hand works too.
 
 ## Deleting
 
@@ -138,43 +138,13 @@ Uploaded unchanged from Dev to Test, a notebook would still use Dev's lakehouses
 - **Lakehouses:** don't attach them. Refer to tables by 3-part names (`Lakehouse.Schema.Table`) in the same workspace, and reach other workspaces through shortcuts.
 - **Environments:** use only environments in the notebook's own workspace, and keep them in `src/Environments` so each workspace has its own copy, matched by name on upload. Fabric runs a notebook with an environment from another workspace only if both have the same capacity and network security settings ([Microsoft: Create, configure, and use an environment](https://learn.microsoft.com/fabric/data-engineering/create-and-use-environment)). The [workspace report](workspace.md#environment-uses) lists those used from another workspace.
 
-**On upload**, by default each reference, is pointed at the item with the **same name** and type in the workspace you upload to, much as Microsoft's [fabric-cicd](https://microsoft.github.io/fabric-cicd/) does. Each kind of reference (default lakehouse, other lakehouses, environment) can be set to `keep` its IDs instead, in the [project settings](#project-settings).
+**On upload**, by default each reference, is pointed at the item with the **same name** and type in the workspace you upload to, much as Microsoft's [fabric-cicd](https://microsoft.github.io/fabric-cicd/) does. Each kind of reference (default lakehouse, other lakehouses, environment) can be set to `keep` its IDs instead, in the [item settings](settings.md#item-settings).
 
 - **Your local files keep their IDs**: only the uploaded copy gets the new ones, unless you choose, when uploading, to write them to the local files too. Either way, the notebook counts as unchanged for [Upload Changed](#upload-changed) and compares as the same as the workspace's copy.
 - References to items already in the target workspace are left as they are.
 - If the target workspace has no item with that name, the reference is kept, with a warning. The log lists every ID changed or kept.
 - Code cells are never changed: IDs or paths written in code aren't touched.
 - [Source control only](#supported-notebooks) notebooks (Spark SQL, T-SQL, Scala, SparkR) are uploaded as they are.
-
-### Project Settings
-
-The rules are set per kind of reference in `src/fabric-supersat.yaml`, **committed with your notebooks** so everyone uploads with the same rules:
-
-```yaml
-# Fabric Supersat notebook settings for this project.
-# Commit this file with your notebooks: everyone using the project uploads with these
-# settings. Edit them here; your comments and layout are kept.
-
-# Notebook settings. These override the VS Code settings of the same names
-# (fabric-supersat.notebooks.*), which supplied the values below when this file was
-# created. A setting removed from here uses the VS Code setting.
-notebooks:
-  # Python version of new Python (non-Spark) notebooks, e.g. "3.12", set when one is
-  # created. Keep the quotes. PySpark notebooks use their Spark runtime's version.
-  pythonVersion: "3.12"
-  # Lakehouse and environment references.
-  # On upload: "replace" points each reference at the item with the same name in the
-  # workspace you upload to (in what is uploaded; local files only if you choose); "keep" leaves it.
-  upload:
-    defaultLakehouse: "replace"
-    otherLakehouses: "replace"
-    environment: "replace"
-```
-
-- **Created** the first time you download, upload or create a notebook, from your current VS Code settings. After that, edit it in the file.
-- **Its values override the VS Code [settings](settings.md)** of the same names; a value removed falls back to the VS Code setting.
-- **An invalid value** stops the command with an error naming the setting.
-- Used in every mode, [Restricted Mode](diagnostics.md#restricted-mode) included.
 
 ## Supported Notebooks
 

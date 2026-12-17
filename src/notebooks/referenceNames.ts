@@ -349,7 +349,7 @@ export type Lookup = { item: ResolvedItem } | { problem: string; reason: string;
  * name, else ignoring case.
  */
 export function findByName(workspaces: readonly CachedWorkspace[], ref: ReferenceName, type: string): Lookup {
-  const what = `${type === 'Environment' ? 'environment' : 'lakehouse'} "${ref.name}" in workspace "${ref.workspace}"`;
+  const what = `${type.toLowerCase()} "${ref.name}" in workspace "${ref.workspace}"`;
   const wanted = ref.workspace.toLowerCase();
   const labels = workspaceLabels(workspaces.map((w) => w.workspace));
   const suffix = /^(.*) \(([0-9a-f-]{8,36})\)$/i.exec(ref.workspace);
@@ -372,7 +372,7 @@ export function findByName(workspaces: readonly CachedWorkspace[], ref: Referenc
   const exact = ofType.filter((i) => i.displayName === ref.name);
   const named = exact.length ? exact : ofType.filter((i) => i.displayName.toLowerCase() === ref.name.toLowerCase());
   if (named.length > 1) {
-    return problem(`the workspace has ${named.length} ${type === 'Environment' ? 'environments' : 'lakehouses'} with that name`);
+    return problem(`the workspace has ${named.length} ${type.toLowerCase()}s with that name`);
   }
   if (!named.length) {
     return problem('not in that workspace (as last listed)', workspace.workspace.id);

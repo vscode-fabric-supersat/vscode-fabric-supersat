@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/schemas/notebook-settings.schema.json",
-  "title": "Fabric Supersat notebook settings",
-  "description": "Notebook settings in src/fabric-supersat.yaml. Commit this file with your notebooks: everyone using the project uploads with these settings, in every mode, Restricted Mode included.",
+  "$id": "https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/schemas/fabric-supersat-settings.schema.json",
+  "title": "Fabric Supersat item settings",
+  "description": "Item settings (notebooks, dataflows) in src/fabric-supersat.yaml. Commit this file with your notebooks and dataflows: everyone using the project uploads with these settings, in every mode, Restricted Mode included.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -37,6 +37,34 @@
             },
             "environment": {
               "description": "On upload: \"replace\" points the environment at the item with the same name in the workspace you upload to in what is uploaded (warns if there is none; the upload commands can also write the new ID to the notebook's local files); \"keep\" uploads it as it is.",
+              "enum": [
+                "replace",
+                "keep"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "dataflows": {
+      "description": "Dataflow settings: lakehouse and warehouse references in each dataflow's mashup.pq. These override the VS Code settings of the same names (fabric-supersat.dataflows.*); a value missing from here uses the VS Code setting.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "upload": {
+          "description": "What uploading a dataflow does with each kind of reference.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lakehouses": {
+              "description": "On upload: \"replace\" points each lakehouse the dataflow reads from or loads into at the lakehouse with the same name in the workspace you upload to, and its workspace ID at that workspace, in what is uploaded (warns if there is none); \"keep\" uploads them as they are.",
+              "enum": [
+                "replace",
+                "keep"
+              ]
+            },
+            "warehouses": {
+              "description": "On upload: \"replace\" points each warehouse the dataflow reads from or loads into at the warehouse with the same name in the workspace you upload to, and its workspace ID at that workspace, in what is uploaded (warns if there is none); \"keep\" uploads them as they are.",
               "enum": [
                 "replace",
                 "keep"

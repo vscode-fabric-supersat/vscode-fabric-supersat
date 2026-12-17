@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/schemas/dataflow.schema.json",
+  "title": "Fabric Supersat dataflow properties",
+  "description": "src/Dataflows/<Name>/<Name>.yaml: properties of the Fabric dataflow in this folder. The dataflow's name is its folder name.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "description": "The dataflow's description in Fabric. Upload sets it. Without it, or \"\", the dataflow has no description, so upload clears any in Fabric.",
+      "type": "string",
+      "maxLength": 256
+    },
+    "folder": {
+      "description": "The workspace folder the dataflow is in, as a path of folder names such as \"Shared\", matched by name in each workspace. Upload creates any missing folders and moves the dataflow there. Without it, or \"\", the dataflow is in the workspace root, so upload moves it there. Folder names can't contain ~ \" # . & * : < > ? { | } or start or end with a space; at most 10 levels.",
+      "type": "string",
+      "pattern": "^[^~\"#.&*:<>?{|}\\u0000-\\u001f]*$"
+    },
+    "lakehouses": {
+      "description": "The lakehouses mashup.pq refers to by ID, by name: one entry per reference, by query, in the order they appear in it. Fabric Supersat writes them when it downloads the dataflow or changes mashup.pq; saving a changed name points that query at the lakehouse of that name. Never sent to Fabric. A destination in \"current workspace\" mode names its lakehouse in mashup.pq, so it has no entry.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query",
+          "name",
+          "workspace"
+        ],
+        "properties": {
+          "query": {
+            "description": "The query in mashup.pq that refers to the item by ID (its name, without #\"\u2026\").",
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "description": "The item's name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "description": "Its workspace's name; when two of your workspaces have that name, with the start of its ID, e.g. \"Sales (3f2a9c1e)\".",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "warehouses": {
+      "description": "The warehouses mashup.pq refers to by ID, by name: one entry per reference, by query, in the order they appear in it. Fabric Supersat writes them when it downloads the dataflow or changes mashup.pq; saving a changed name points that query at the warehouse of that name. Never sent to Fabric. A destination in \"current workspace\" mode names its warehouse in mashup.pq, so it has no entry.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query",
+          "name",
+          "workspace"
+        ],
+        "properties": {
+          "query": {
+            "description": "The query in mashup.pq that refers to the item by ID (its name, without #\"\u2026\").",
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "description": "The item's name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "description": "Its workspace's name; when two of your workspaces have that name, with the start of its ID, e.g. \"Sales (3f2a9c1e)\".",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

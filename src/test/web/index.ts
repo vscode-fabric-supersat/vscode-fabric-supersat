@@ -28,7 +28,7 @@ export async function run(): Promise<void> {
   await import('../suite/notebookSync.test.js');
   await import('../suite/localSafety.test.js');
   await import('../suite/authSettings.test.js');
-  await import('../suite/notebookSettings.test.js');
+  await import('../suite/itemSettings.test.js');
   await import('../suite/requestLimiter.test.js');
   await import('../suite/keyedLock.test.js');
   await import('../suite/uris.test.js');
@@ -38,6 +38,10 @@ export async function run(): Promise<void> {
   await import('../suite/fdeCopies.test.js');
   await import('../suite/environments.test.js');
   await import('../suite/items.test.js');
+  await import('../suite/parts.test.js');
+  await import('../suite/dataflows.test.js');
+  await import('../suite/dataflowReferences.test.js');
+  await import('../suite/dataflowNames.test.js');
   await import('../suite/environmentSync.test.js');
   await import('../suite/fdeStructureLog.test.js');
   await import('../suite/itemProperties.test.js');

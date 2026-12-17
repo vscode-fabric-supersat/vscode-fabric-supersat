@@ -250,6 +250,20 @@ suite('Live runners: the safety check and deleting what the tests made', () => {
     assert.deepStrictEqual(result.failed, []);
   });
 
+  test('Fabric’s dataflow staging items pass the check, and are deleted after the dataflows', async () => {
+    fabric.itemsOf.set('w-dev', [
+      item('slh', 'Lakehouse', 'StagingLakehouseForDataflows_20261217051408'),
+      item('sep', 'SQLEndpoint', 'StagingLakehouseForDataflows_20261217051408'),
+      item('swh', 'Warehouse', 'StagingWarehouseForDataflows_20261217051408'),
+      item('df', 'Dataflow'),
+    ]);
+    await checkWorkspaces(fabric.client, config);
+    await deleteMade(fabric.client, 'w-dev');
+    assert.deepStrictEqual(fabric.deleted, ['df', 'slh', 'swh']);
+    fabric.itemsOf.set('w-test', [item('x', 'Lakehouse', 'StagingLakehouseForDataflows_x')]);
+    assert.match(await refusal(), /Lakehouse "StagingLakehouseForDataflows_x"/);
+  });
+
   test('a delete that fails doesn’t stop the rest; leftovers that can’t be deleted stop the run', async () => {
     fabric.itemsOf.set('w-test', [item('nb', 'Notebook'), item('env', 'Environment')]);
     fabric.failDelete.add('nb');

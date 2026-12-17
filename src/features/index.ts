@@ -1,4 +1,5 @@
 import { environments } from './environments';
+import { dataflows } from './dataflows';
 import { environmentTools } from './environmentTools';
 import { fabricDataEngineering } from './fabricDataEngineering';
 import type { Feature } from './feature';
@@ -9,6 +10,7 @@ import { itemsCache } from './itemsCache';
 import { log } from './log';
 import { notebooks } from './notebooks';
 import { notebookNames } from './notebookNames';
+import { dataflowNames } from './dataflowNames';
 import { notebookSync } from './notebookSync';
 import { settings } from './settings';
 import { workspace } from './workspace';
@@ -16,4 +18,4 @@ import { workspaceSync } from './workspaceSync';
 import { workspaceTools } from './workspaceTools';
 
 /** Every feature activated by the extension, in order. Register new features here. */
-export const features: readonly Feature[] = [log, settings, fabricAuth, workspace, notebookSync, notebooks, workspaceTools, workspaceSync, environments, environmentTools, itemsCache, itemProperties, notebookNames, headerHover, fabricDataEngineering];
+export const features: readonly Feature[] = [log, settings, fabricAuth, workspace, notebookSync, notebooks, workspaceTools, workspaceSync, environments, environmentTools, dataflows, itemsCache, itemProperties, notebookNames, dataflowNames, headerHover, fabricDataEngineering];

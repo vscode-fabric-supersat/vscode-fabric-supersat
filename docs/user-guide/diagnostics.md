@@ -32,4 +32,4 @@ The report, `.fabric-supersat/diagnostics/format-test.md`, has a table of every 
 
 A folder you haven't trusted (VS Code's [Restricted Mode](https://code.visualstudio.com/docs/editor/workspace-trust)) could have been prepared by someone else. Until you trust it, the extension doesn't read or write its `.fabric-supersat/settings.yaml` (it uses the workspace in your user settings instead) or its [items cache](workspace.md#items-cache) files.
 
-The notebook settings in `src/fabric-supersat.yaml` apply in every mode, and a notebook's two files are kept in sync in every mode. In any mode, the extension never writes through a symbolic link inside the project: the write fails with an error naming the link.
+The item settings in `src/fabric-supersat.yaml` apply in every mode, and a notebook's two files are kept in sync in every mode. In any mode, the extension never writes through a symbolic link inside the project: the write fails with an error naming the link.

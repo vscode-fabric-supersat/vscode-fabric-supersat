@@ -200,6 +200,9 @@ async function saved(fabric: LiveFabric, workspaceId: string, id: string, want: 
   return stable(fabric, workspaceId, id, 2);
 }
 
+/** Each recipe kind's Fabric item type, to find a sample left by a failed attempt. */
+const RECIPE_TYPES: Readonly<Record<Recipe['kind'], string>> = { notebook: 'Notebook', environment: 'Environment', dataflow: 'Dataflow' };
+
 /** Makes one portal recipe's sample in the portal; returns its ID and exports, not yet sanitised. */
 async function capturePortal(portal: FabricPortal, fabric: LiveFabric, recipe: Recipe, made: Made, workspaces: LiveWorkspaces): Promise<{ id: string; members: CapturedFixture['members'] }> {
   const ws = workspaces.dev;
@@ -208,6 +211,9 @@ async function capturePortal(portal: FabricPortal, fabric: LiveFabric, recipe: R
     const id = await portal.createEnvironment(ws.id, name);
     await portal.leave(ws.id);
     return { id, members: await exportEnvironment(fabric, ws.id, id) };
+  }
+  if (recipe.kind === 'dataflow') {
+    throw new Error(`${recipe.name}: the portal runner doesn't make dataflows yet.`);
   }
   const want = expected(recipe, made);
   const id = await portal.createNotebook(ws.id, name);
@@ -262,7 +268,7 @@ async function captureWithRetry(portal: FabricPortal, fabric: LiveFabric, recipe
     const shot = err instanceof PortalError ? '' : ` (screenshot: ${await portal.screenshot(recipe.name)})`;
     console.log(`  ${recipe.name} failed in the portal, so it's made again: ${(err as Error).message}${shot}`);
     await portal.leave(workspaces.dev.id);
-    const type = recipe.kind === 'environment' ? 'Environment' : 'Notebook';
+    const type = RECIPE_TYPES[recipe.kind];
     const left = await fabric.item(workspaces.dev.id, type, sampleName(recipe));
     if (left) {
       await fabric.deleteItem(workspaces.dev.id, left.id);

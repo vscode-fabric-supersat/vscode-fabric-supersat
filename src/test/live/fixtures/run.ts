@@ -25,6 +25,7 @@ export const SHARED = {
   other: `${PREFIX}lh_other`,
   otherWorkspace: `${PREFIX}lh_elsewhere`,
   environment: `${PREFIX}env_main`,
+  warehouse: `${PREFIX}wh_main`,
 } as const;
 export const sampleName = (recipe: Recipe): string => `${PREFIX}FX_${recipe.name}`;
 const neutral = (name: string) => name.slice(PREFIX.length);
@@ -55,6 +56,13 @@ export async function exportNotebook(fabric: LiveFabric, workspaceId: string, id
   return { [extension]: gitText, ipynb };
 }
 
+/** A dataflow's exports: its definition parts, without `.platform`. */
+export async function exportDataflow(fabric: LiveFabric, workspaceId: string, id: string): Promise<CapturedFixture['members']> {
+  const parts = await fabric.dataflowDefinition(workspaceId, id);
+  delete parts['.platform'];
+  return { parts };
+}
+
 /** An environment's exports: its definition parts, without `.platform`. */
 export async function exportEnvironment(fabric: LiveFabric, workspaceId: string, id: string): Promise<CapturedFixture['members']> {
   const parts = await fabric.environmentDefinition(workspaceId, id);
@@ -62,23 +70,41 @@ export async function exportEnvironment(fabric: LiveFabric, workspaceId: string,
   return { parts };
 }
 
-/** Makes one recipe's sample through the API and returns Fabric's exports of it, not yet sanitised, and its ID. */
-export async function captureApi(fabric: LiveFabric, recipe: Recipe, made: Made): Promise<{ id: string; members: CapturedFixture['members'] }> {
-  const ws = made.workspaceId;
-  const name = sampleName(recipe);
-  if (recipe.kind === 'environment') {
+/** How each kind's recipes are made through the API: its sample's ID and Fabric's exports of it, not yet sanitised. A recipe kind can't be added without one. */
+const API_MAKERS: { [K in Recipe['kind']]: (fabric: LiveFabric, recipe: Extract<Recipe, { kind: K }>, made: Made) => Promise<{ id: string; members: CapturedFixture['members'] }> } = {
+  dataflow: async (fabric, recipe, made) => {
+    const ws = made.workspaceId;
+    const name = sampleName(recipe);
+    const item = await created(fabric, ws, 'Dataflow', name, await fabric.createDataflow(ws, name, recipe.parts?.(made)));
+    if (recipe.update) {
+      await fabric.updateDataflow(ws, item.id, recipe.update.parts(made));
+    }
+    return { id: item.id, members: await exportDataflow(fabric, ws, item.id) };
+  },
+  environment: async (fabric, recipe, made) => {
+    const ws = made.workspaceId;
+    const name = sampleName(recipe);
     const item = await created(fabric, ws, 'Environment', name, await fabric.createEnvironment(ws, name, recipe.parts));
     return { id: item.id, members: await exportEnvironment(fabric, ws, item.id) };
-  }
-  let state: NotebookState = { dependencies: {}, cells: recipe.cells };
-  const first = renderNotebook(recipe.language, state);
-  const item = await created(fabric, ws, 'Notebook', name, await fabric.createNotebook(ws, name, { [first.path]: first.text }));
-  for (const step of recipe.steps) {
-    state = applyStep(state, step, made);
-    const next = renderNotebook(recipe.language, state);
-    await fabric.updateNotebook(ws, item.id, { [next.path]: next.text });
-  }
-  return { id: item.id, members: await exportNotebook(fabric, ws, item.id) };
+  },
+  notebook: async (fabric, recipe, made) => {
+    const ws = made.workspaceId;
+    const name = sampleName(recipe);
+    let state: NotebookState = { dependencies: {}, cells: recipe.cells };
+    const first = renderNotebook(recipe.language, state);
+    const item = await created(fabric, ws, 'Notebook', name, await fabric.createNotebook(ws, name, { [first.path]: first.text }));
+    for (const step of recipe.steps) {
+      state = applyStep(state, step, made);
+      const next = renderNotebook(recipe.language, state);
+      await fabric.updateNotebook(ws, item.id, { [next.path]: next.text });
+    }
+    return { id: item.id, members: await exportNotebook(fabric, ws, item.id) };
+  },
+};
+
+/** Makes one recipe's sample through the API and returns Fabric's exports of it, not yet sanitised, and its ID. */
+export function captureApi(fabric: LiveFabric, recipe: Recipe, made: Made): Promise<{ id: string; members: CapturedFixture['members'] }> {
+  return (API_MAKERS[recipe.kind] as (fabric: LiveFabric, recipe: Recipe, made: Made) => Promise<{ id: string; members: CapturedFixture['members'] }>)(fabric, recipe, made);
 }
 
 /** Runs `work` on each item, `limit` at a time. */
@@ -96,11 +122,12 @@ export async function pool<T>(items: readonly T[], limit: number, work: (item: T
 /** Makes what the recipes refer to: two lakehouses in Dev (one with its SQL analytics endpoint), one in Test, an environment in Dev. */
 export async function makeShared(fabric: LiveFabric, devId: string, testId: string): Promise<Made> {
   const lakehouse = async (workspaceId: string, name: string) => created(fabric, workspaceId, 'Lakehouse', name, await fabric.createLakehouse(workspaceId, name));
-  const [main, other, elsewhere, environment] = await Promise.all([
+  const [main, other, elsewhere, environment, warehouse] = await Promise.all([
     lakehouse(devId, SHARED.main),
     lakehouse(devId, SHARED.other),
     lakehouse(testId, SHARED.otherWorkspace),
     fabric.createEnvironment(devId, SHARED.environment).then((item) => created(fabric, devId, 'Environment', SHARED.environment, item)),
+    fabric.createWarehouse(devId, SHARED.warehouse).then((item) => created(fabric, devId, 'Warehouse', SHARED.warehouse, item)),
   ]);
   return {
     workspaceId: devId,
@@ -113,7 +140,13 @@ export async function makeShared(fabric: LiveFabric, devId: string, testId: stri
     endpointId: await fabric.sqlEndpoint(devId, main.id),
     environmentId: environment.id,
     environmentName: environment.displayName,
+    warehouse: { id: warehouse.id, name: warehouse.displayName },
   };
+}
+
+/** What must not be left in a fixture: the workspaces' names, the account, the tenant ID, the prefix. */
+export function forbiddenTexts(config: LiveConfig, workspaces: LiveWorkspaces, account: string, tenant: string): string[] {
+  return [config.dev, config.test, config.prod, workspaces.dev.displayName, workspaces.test.displayName, workspaces.prod.displayName, account, tenant, PREFIX];
 }
 
 /** Sanitises captured samples: one per run of a runner, with what it made and what must not be left. */
@@ -132,13 +165,14 @@ export class FixtureSanitiser {
       [made.lakehouses.otherWorkspace.id, 'otherWorkspaceLakehouse'],
       [made.environmentId, 'environment'],
       [made.endpointId, 'endpoint'],
+      [made.warehouse.id, 'warehouse'],
     ]);
     const all = [...RECIPES, ...PORTAL_RECIPES, ...PORTAL_RECIPES.map(apiTwin)];
     this.names = new Map([...Object.values(SHARED), ...all.map(sampleName)].map((n) => [n, neutral(n)]));
     if (person) {
       this.names.set(person, PERSON);
     }
-    const forbidden = [config.dev, config.test, config.prod, workspaces.dev.displayName, workspaces.test.displayName, workspaces.prod.displayName, account, tenant, PREFIX];
+    const forbidden = forbiddenTexts(config, workspaces, account, tenant);
     this.forbidden = person && person !== PERSON ? [...forbidden, person] : forbidden;
   }
 
@@ -175,11 +209,13 @@ export const DESCRIBED_NAMES = {
   other: neutral(SHARED.other),
   otherWorkspace: neutral(SHARED.otherWorkspace),
   environment: neutral(SHARED.environment),
-} satisfies Record<LakehouseRef | 'environment', string>;
+  warehouse: neutral(SHARED.warehouse),
+} satisfies Record<LakehouseRef | 'environment' | 'warehouse', string>;
 
 /** A captured fixture, ready to write; `runner`: when written by the portal runner. */
 export const fixture = (recipe: Recipe, members: CapturedFixture['members'], runner?: 'portal'): CapturedFixture => ({
   name: recipe.name,
+  kind: recipe.kind,
   madeBy: recipe.portal ? 'portal' : 'api',
   ...(runner ? { runner } : {}),
   recipe: describeRecipe(recipe, DESCRIBED_NAMES),

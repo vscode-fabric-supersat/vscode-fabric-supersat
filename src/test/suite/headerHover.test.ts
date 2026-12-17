@@ -11,6 +11,9 @@ import { notebookFiles } from '../../notebooks/files';
 import { describeHeaderId, headerDependencies, headerReferences } from '../../notebooks/headerHover';
 import { addOtherLakehouses } from '../../notebooks/lakehouses';
 import { FABRIC_CICD_EXAMPLE_PY } from './fixtures/fabricSamples';
+import { DATAFLOW_API_REFERENCES, DATAFLOW_PORTAL_DESTINATIONS, IDS } from './fixtures/fabric';
+import { describeMashupId } from '../../dataflows/mashupHover';
+import { dataflowFiles, mashupOf } from '../../dataflows/files';
 import { MemFs } from './memFs';
 
 // FABRIC_CICD_EXAMPLE_PY's default lakehouse "WithoutSchema" is ...09, in workspace ...10.
@@ -105,6 +108,59 @@ suite('Hover over header IDs', () => {
   });
 });
 
+// The fixtures' items: Dev (IDS.workspace) has the lakehouse and the warehouse.
+const FIXTURE_WORKSPACES = [
+  ws(IDS.workspace, 'Sales', [item(IDS.lakehouse, 'DestLakehouse', 'Lakehouse', IDS.workspace), item(IDS.warehouse, 'DestWarehouse', 'Warehouse', IDS.workspace)]),
+];
+const PORTAL_PQ = DATAFLOW_PORTAL_DESTINATIONS.parts['mashup.pq'];
+/** What the hover says at the `occurrence`th `text` in `pq`. */
+const mashupAt = (pq: string, text: string, workspaces: CachedWorkspace[] = FIXTURE_WORKSPACES, occurrence = 0) => {
+  let offset = -1;
+  for (let i = 0; i <= occurrence; i++) {
+    offset = pq.indexOf(text, offset + 1);
+  }
+  return describeMashupId(pq, offset + 3, workspaces);
+};
+
+suite('Hover over IDs in a dataflow\'s mashup.pq', () => {
+  test('a destination\'s item: its name, type and workspace, and what uses it; the hover covers the ID', () => {
+    const found = mashupAt(PORTAL_PQ, IDS.lakehouse);
+    assert.deepStrictEqual(found?.info, {
+      title: 'DestLakehouse',
+      kind: 'Lakehouse',
+      lines: ['The lakehouse of data destination "Orders_DataDestination", in workspace "Sales".'],
+      notCached: false,
+      listedAt: AT,
+    });
+    assert.strictEqual(PORTAL_PQ.slice(found!.start, found!.end), IDS.lakehouse);
+    assert.deepStrictEqual(mashupAt(PORTAL_PQ, IDS.warehouse)?.info.lines, ['The warehouse of data destination "Regions_DataDestination", in workspace "Sales".']);
+  });
+
+  test('a source\'s item, and a workspace: the items navigated to through it', () => {
+    const pq = DATAFLOW_API_REFERENCES.parts['mashup.pq'];
+    assert.deepStrictEqual(mashupAt(pq, IDS.lakehouse)?.info.lines, ['The lakehouse read by query "Sales", in workspace "Sales".']);
+    assert.deepStrictEqual(mashupAt(PORTAL_PQ, IDS.workspace)?.info, {
+      title: 'Sales',
+      kind: 'workspace',
+      lines: ['Workspace of the lakehouse of data destination "Orders_DataDestination".'],
+      notCached: false,
+      listedAt: AT,
+    });
+  });
+
+  test('not in the cache, or the wrong type: says so; other text and the current workspace\'s "." get no hover', () => {
+    assert.deepStrictEqual(mashupAt(PORTAL_PQ, IDS.lakehouse, [])?.info, {
+      title: 'Not in the items cache',
+      lines: ['The lakehouse of data destination "Orders_DataDestination".', `mashup.pq gives its workspace as ${IDS.workspace}.`, "It may be one you can't access, deleted, or not listed since it was made."],
+      notCached: true,
+    });
+    const wrong = [ws(IDS.workspace, 'Sales', [item(IDS.lakehouse, 'DestLakehouse', 'Warehouse', IDS.workspace)])];
+    assert.deepStrictEqual(mashupAt(PORTAL_PQ, IDS.lakehouse, wrong)?.info.lines.slice(1), ['Not a Lakehouse: the items cache has a Warehouse with this ID.']);
+    assert.strictEqual(describeMashupId(PORTAL_PQ, PORTAL_PQ.indexOf('lakehouseName'), FIXTURE_WORKSPACES), undefined);
+    assert.strictEqual(describeMashupId(PORTAL_PQ, PORTAL_PQ.indexOf('"."') + 1, FIXTURE_WORKSPACES), undefined);
+  });
+});
+
 /** Fabric for the items cache: counts listings, so the test can see the hover sends none. */
 class CountingFabric implements ListsWorkspaceItems {
   calls = 0;
@@ -181,6 +237,17 @@ suite('Hover over header IDs in the editor', () => {
 
     workspaces = [];
     assert.ok((await hoverAt(py, LAKEHOUSE))?.includes('Not in the items cache'));
+  });
+
+  test('in a dataflow\'s mashup.pq: its lakehouses, warehouses and workspaces; nothing in other .pq files', async () => {
+    workspaces = FIXTURE_WORKSPACES;
+    const mashup = mashupOf(dataflowFiles(root, `Hover${run}`));
+    await write(mashup, PORTAL_PQ);
+    assert.ok((await hoverAt(mashup, IDS.warehouse))?.includes('The warehouse of data destination "Regions_DataDestination", in workspace "Sales"'));
+    assert.ok((await hoverAt(mashup, IDS.workspace))?.includes('**Sales**'));
+    const other = vscode.Uri.joinPath(root, 'src', 'Dataflows', `Hover${run}`, 'notes', 'mashup.pq');
+    await write(other, PORTAL_PQ);
+    assert.strictEqual(await hoverAt(other, IDS.warehouse), undefined, 'not the dataflow\'s mashup.pq');
   });
 
   test('in the .ipynb opened as text: read from its notebook metadata', async () => {

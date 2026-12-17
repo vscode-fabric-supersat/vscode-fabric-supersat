@@ -4,7 +4,7 @@
 
 ## Syncing with a Workspace
 
-`Fabric Supersat: Sync Workspace` brings the selected workspace and `src/Notebooks` and `src/Environments` into line, in the direction you pick:
+`Fabric Supersat: Sync Workspace` brings the selected workspace and `src/Notebooks`, `src/Environments` and `src/Dataflows` into line, in the direction you pick:
 
 | Direction | Different | Only Local | Only in Fabric |
 | --- | --- | --- | --- |
@@ -12,17 +12,17 @@
 | **Make src/ match the workspace** | Downloaded, replacing the local files | Local files deleted | Downloaded |
 
 1. **It checks** that each notebook's lakehouse and environment [names match its header](notebooks.md#names-that-dont-match-the-header), and asks what to do about any that don't.
-2. **It fetches every notebook and environment from Fabric**, so it never acts on an out-of-date copy, and [compares](#comparing-with-a-workspace) them, description and folder included. Making `src/` match the workspace includes the lakehouse and environment IDs, so notebooks whose IDs differ are downloaded.
+2. **It fetches every notebook, environment and dataflow from Fabric**, so it never acts on an out-of-date copy, and [compares](#comparing-with-a-workspace) them, description and folder included. Making `src/` match the workspace includes the lakehouse and environment IDs, so notebooks whose IDs differ are downloaded.
 3. **It lists what would change**, each with its diff, all ticked. Untick any to leave them alone.
 4. **It asks you to confirm**, then uploads, downloads and deletes exactly as the upload, download and delete commands do. Changes run in an order that keeps notebooks and their environments consistent. One failure doesn't stop the rest.
 
 Unsupported notebooks, items that couldn't be fetched, and items with unsaved changes that can't be saved are left alone and listed in the log.
 
-Each upload, download and delete works as described in [Notebooks](notebooks.md#downloading-and-uploading) and [Environments](environments.md#downloading-and-uploading). Uploaded environments afterwards need [publishing](environments.md#publishing), which the final message offers.
+Each upload, download and delete works as described in [Notebooks](notebooks.md#downloading-and-uploading), [Environments](environments.md#downloading-and-uploading) and [Dataflows](dataflows.md#downloading-and-uploading). Uploaded environments afterwards need [publishing](environments.md#publishing), which the final message offers.
 
 ## Comparing with a Workspace
 
-`Fabric Supersat: Compare All Notebooks with Workspace` and `Fabric Supersat: Compare Notebook with Workspace` compare the notebooks in `src/Notebooks` with the selected workspace's (for environments, see [Environments](environments.md#comparing-and-syncing)). Neither changes anything: to act on the differences, use [Sync Workspace](#syncing-with-a-workspace).
+`Fabric Supersat: Compare All Notebooks with Workspace` and `Fabric Supersat: Compare Notebook with Workspace` compare the notebooks in `src/Notebooks` with the selected workspace's (for environments and dataflows, see [Environments](environments.md#comparing-and-syncing) and [Dataflows](dataflows.md#comparing-and-syncing)). Neither changes anything: to act on the differences, use [Sync Workspace](#syncing-with-a-workspace).
 
 Each notebook is **Different**, **Only in Fabric**, **Only Local**, **Not Supported**, **Not Fetched** or **Same**. It's the same when downloading it would write exactly your file, or uploading your file would send exactly Fabric's. Line endings don't count.
 

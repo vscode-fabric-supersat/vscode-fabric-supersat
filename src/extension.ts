@@ -12,7 +12,7 @@ import { type FileAppender, flushDiagnostics, recordRequest, setFileAppender } f
 import { askToCreateLocalStateDir, onLocalGitignoreRepaired, projectRoot, setLocalStateDirConfirmation } from './util/localState';
 import { disposeLogger, getLogger } from './util/logger';
 import { withProgress } from './util/progress';
-import { NotebookSettings } from './notebooks/notebookSettings';
+import { ItemSettings } from './items/itemSettings';
 import { ProjectSettings } from './workspace/projectSettings';
 import { showWorkspacePicker, WorkspaceService } from './workspace/service';
 import { notify } from './util/notify';
@@ -91,7 +91,7 @@ export function createExtension(platform: Platform) {
       });
       const items = new ItemsCache({ fabric, silent: silentFabric, root: projectRoot });
       context.subscriptions.push(items);
-      const services: Services = { auth, fabric, workspace, notebookSettings: new NotebookSettings(), items };
+      const services: Services = { auth, fabric, workspace, itemSettings: new ItemSettings(), items };
 
       for (const feature of features) {
         try {

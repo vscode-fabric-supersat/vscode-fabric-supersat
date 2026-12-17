@@ -7,7 +7,7 @@
    - `services.fabric`: the Fabric API client.
    - `services.workspace`: the selected workspace. `await services.workspace.resolve()` returns it, asking the user only if none is saved.
    - `services.items`: the items cache, every workspace's items and folders as last listed (see [The Items Cache](items-cache.md)).
-   - `services.notebookSettings`: the project's `src/fabric-supersat.yaml`. `await services.notebookSettings.read()` gives the notebook reference settings in effect, `readPythonVersion()` the Python version for new Python notebooks. Commands that write or upload notebooks call `services.notebookSettings.createFile()` first.
+   - `services.itemSettings`: the project's `src/fabric-supersat.yaml`. `await services.itemSettings.readNotebooks()` gives the notebook reference settings in effect, `readDataflows()` the dataflow ones, `readPythonVersion()` the Python version for new Python notebooks. Commands that write or upload notebooks or dataflows call `services.itemSettings.createFile()` first.
 
    In it:
    - **Commands:** register with `registerCommand(id, title, handler)` from `src/util/commands.ts`, not `vscode.commands.registerCommand`, so they log their Starting and Finished lines. If a notification's button starts more Fabric work after the command has ended, run it with `runAsCommand` (same file) so it gets its own Starting and Finished lines.

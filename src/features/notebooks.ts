@@ -66,7 +66,7 @@ import { registerCommand } from '../util/commands';
 import { openInPlaceOf, tabUri } from '../util/editors';
 import { registerIpynbRunner, runInIpynb } from './ipynbRunner';
 import { noteOutcome } from '../util/diagnostics';
-import { pathBelow } from '../util/uris';
+import { isInFolder, pathBelow } from '../util/uris';
 
 /**
  * Notebooks as local files, identified by name:
@@ -88,8 +88,8 @@ import { pathBelow } from '../util/uris';
  */
 export const notebooks: Feature = {
   name: 'notebooks',
-  activate(context, { fabric, workspace: selected, notebookSettings, items: itemsCache }) {
-    const names: NamesServices = { cache: itemsCache, notebookSettings, ownWorkspaceId: () => selected.selectedId };
+  activate(context, { fabric, workspace: selected, itemSettings, items: itemsCache }) {
+    const names: NamesServices = { cache: itemsCache, itemSettings, ownWorkspaceId: () => selected.selectedId };
     context.subscriptions.push(
       vscode.workspace.registerNotebookSerializer(FABRIC_NOTEBOOK_TYPE, new FabricNotebookSerializer(), {
         transientOutputs: true,
@@ -134,7 +134,7 @@ export const notebooks: Feature = {
             }),
           );
           if (files) {
-            await notebookSettings.createFile();
+            await itemSettings.createFile();
             const message = `Downloaded notebook "${files.name}" from ${workspaceLabel(workspace)}.`;
             getLogger().info(message);
             // The file that was open stays the one shown; otherwise the .ipynb (which can run cells).
@@ -189,7 +189,7 @@ export const notebooks: Feature = {
           }
           // Before the loop, so creating .fabric-supersat is asked about once.
           await ensureLocalStateDir(localStateDir(root));
-          await notebookSettings.createFile();
+          await itemSettings.createFile();
           const result = await withBulkProgress(`Downloading notebooks from ${workspaceLabel(workspace)}`, (options) =>
             downloadNotebooks(fabric, root, workspace.id, items, replaceExisting, {
               ...options,
@@ -215,8 +215,8 @@ export const notebooks: Feature = {
           }
           // Before saving, so creating .fabric-supersat is asked about once.
           await ensureLocalStateDir(localStateDir(root));
-          await notebookSettings.createFile();
-          const settings = await notebookSettings.read();
+          await itemSettings.createFile();
+          const settings = await itemSettings.readNotebooks();
           // Upload what's on screen: save open notebooks first (which also syncs their other file).
           const ready: NotebookFiles[] = [];
           const notSaved: { name: string; reason: string }[] = [];
@@ -415,9 +415,9 @@ export const notebooks: Feature = {
           }
           const files = notebookFiles(root, name);
           // Read first, so an invalid src/fabric-supersat.yaml stops the command before anything is written.
-          const pythonVersion = type === 'python' ? await notebookSettings.readPythonVersion() : undefined;
+          const pythonVersion = type === 'python' ? await itemSettings.readPythonVersion() : undefined;
           await createNotebookFiles(files, type, pythonVersion);
-          await notebookSettings.createFile();
+          await itemSettings.createFile();
           const label = pythonVersion ? `${NOTEBOOK_TYPES[type].label} ${pythonVersion}` : NOTEBOOK_TYPES[type].label;
           getLogger().info(`Created ${label} notebook "${name}": ${vscode.workspace.asRelativePath(files.py)}`);
           await vscode.commands.executeCommand('vscode.open', files.py);
@@ -476,8 +476,8 @@ export const notebooks: Feature = {
       if (doc?.isDirty && !(await saveForCommand(doc))) {
         return undefined;
       }
-      await notebookSettings.createFile();
-      const settings = await notebookSettings.read();
+      await itemSettings.createFile();
+      const settings = await itemSettings.readNotebooks();
       if (match) {
         await syncNotebookFiles(files, match.kind);
       }
@@ -543,17 +543,12 @@ export async function askWriteReferences(workspaceName: string, changing: readon
 
 
 /**
- * Points references at the workspace's items on upload, as the `notebooks.upload.*` settings
- * say, from the items cache. The target workspace is listed as the cache has it once
- * `refreshed` (the command's own refresh of every workspace) has ended; without it, or if that
- * failed, or after the mapper's `refresh`, the target alone is listed again first.
+ * Lists a workspace's items of a type from the items cache, for pointing references at an
+ * upload's target workspace. The target is listed as the cache has it once `refreshed` (the
+ * command's own refresh of every workspace) has ended; without it, or if that failed, or after
+ * `refresh`, the target alone is listed again first.
  */
-export function referenceMapper(
-  cache: ItemsCache,
-  workspace: ResolvedWorkspace,
-  settings: ReferenceSettings,
-  refreshed?: Promise<boolean>,
-): ReferenceMapper | undefined {
+export function targetListing(cache: ItemsCache, workspace: ResolvedWorkspace, refreshed?: Promise<boolean>): { list: ListItems; refresh: () => void } {
   const listTarget = () => cache.refreshWorkspace(workspace.id).catch((err: unknown) => {
     getLogger().debug(`Items cache: couldn't list workspace ${workspaceLabel(workspace)} for uploading: ${err instanceof Error ? err.message : String(err)}`);
   });
@@ -569,12 +564,26 @@ export function referenceMapper(
     }
     return entry.items.filter((i) => i.type === type);
   };
-  return referenceMapperFor(list, workspace.id, settings, {
-    lookup: cache,
-    onRefresh: () => {
+  return {
+    list,
+    refresh: () => {
       ready = listTarget();
     },
-  });
+  };
+}
+
+/**
+ * Points references at the workspace's items on upload, as the `notebooks.upload.*` settings
+ * say, from the items cache (see `targetListing`).
+ */
+export function referenceMapper(
+  cache: ItemsCache,
+  workspace: ResolvedWorkspace,
+  settings: ReferenceSettings,
+  refreshed?: Promise<boolean>,
+): ReferenceMapper | undefined {
+  const { list, refresh } = targetListing(cache, workspace, refreshed);
+  return referenceMapperFor(list, workspace.id, settings, { lookup: cache, onRefresh: refresh });
 }
 
 /**
@@ -845,12 +854,12 @@ async function confirmDeleteNotebook(
 
 /** Closes editors showing a notebook's files (they are about to be deleted). Unsaved ones are left for `deleteNotebook` to refuse. */
 export async function closeNotebookEditors(files: NotebookFiles): Promise<void> {
-  const folders = [...notebookFolders(files), ...copyFolders(files)].map((f) => `${f.toString()}/`);
+  const folders = [...notebookFolders(files), ...copyFolders(files)];
   const tabs = vscode.window.tabGroups.all
     .flatMap((g) => g.tabs)
     .filter((t) => {
       const uri = tabUri(t);
-      return uri && !openDocument(uri)?.isDirty && folders.some((f) => uri.toString().startsWith(f));
+      return uri && !openDocument(uri)?.isDirty && folders.some((f) => isInFolder(f, uri));
     });
   if (tabs.length) {
     await vscode.window.tabGroups.close(tabs, true);

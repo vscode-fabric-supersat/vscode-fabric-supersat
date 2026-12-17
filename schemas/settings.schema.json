@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/vscode-fabric-supersat/vscode-fabric-supersat/schemas/settings.schema.json",
   "title": "Fabric Supersat project settings",
-  "description": "Local settings in .fabric-supersat/settings.yaml: the selected workspace. Yours only: the folder is ignored by git. Notebook settings are in src/fabric-supersat.yaml.",
+  "description": "Local settings in .fabric-supersat/settings.yaml: the selected workspace. Yours only: the folder is ignored by git. Item settings (notebooks, dataflows) are in src/fabric-supersat.yaml.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

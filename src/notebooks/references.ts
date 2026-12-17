@@ -22,8 +22,8 @@ import { findByName } from '../util/names';
 import { formatFabricPy, parseFabricPy } from './format';
 import { alignHeaderNames, type NameLookup, namesFromHeader, type YamlNames } from './referenceNames';
 
-/** Fabric item types a notebook refers to. */
-export type ReferencedItemType = 'Lakehouse' | 'Environment';
+/** Fabric item types a notebook or dataflow refers to. */
+export type ReferencedItemType = 'Lakehouse' | 'Environment' | 'Warehouse';
 
 /** The references a notebook has, each with its own settings. */
 export type ReferenceKind = 'defaultLakehouse' | 'otherLakehouses' | 'environment';
@@ -76,14 +76,6 @@ export interface ReferenceMapperOptions {
 /** A lookup that finds nothing: the header's IDs are then named only by the `.yaml`. */
 const NO_LOOKUP: NameLookup = { findById: async () => undefined, workspaces: async () => [] };
 
-interface Reference {
-  type: ReferencedItemType;
-  id: string;
-  /** The item's workspace: an ID, `CURRENT_WORKSPACE_ID`, or `undefined` if not given. */
-  workspaceId?: string;
-  /** The item's name, when the notebook stores it (only the default lakehouse). */
-  name?: string;
-}
 
 /** Whether any `upload` setting replaces IDs, so uploads may change references. */
 export function uploadChangesReferences(settings: ReferenceSettings): boolean {
@@ -103,23 +95,124 @@ export function referenceMapperFor(
   return uploadChangesReferences(settings) ? new ReferenceMapper(list, targetWorkspaceId, settings, options) : undefined;
 }
 
+/** What resolving references found: IDs changed and references kept, for the log, and whether anything changed. */
+export interface ResolveProgress {
+  replaced: string[];
+  kept: string[];
+  changed: boolean;
+}
+
+/** A reference to an item, as resolved against a target workspace. */
+export interface ItemReference {
+  type: ReferencedItemType;
+  id: string;
+  /** The item's workspace: an ID, `CURRENT_WORKSPACE_ID`, or `undefined` if not given. */
+  workspaceId?: string;
+  /** The item's name, when the file stores it. */
+  name?: string;
+}
+
+/**
+ * Finds a target workspace's item for a reference by name, as uploads point references at it
+ * (notebooks' headers, dataflows' M code). Workspace listings are cached, so create one per
+ * upload command and use it for every item in it.
+ */
+export class ItemResolver {
+  private readonly cache = new Map<string, Promise<NamedItem[] | undefined>>();
+  /** Names of items not in the target workspace yet that will be by the time of upload (`expect`). */
+  private readonly expected = new Map<ReferencedItemType, string[]>();
+
+  constructor(
+    private readonly list: ListItems,
+    readonly targetWorkspaceId: string,
+  ) {}
+
+  /** Items of `type`, by name, that will be in the target workspace before the upload (see `ReferenceMapper.expect`). */
+  expect(type: ReferencedItemType, names: readonly string[]): void {
+    this.expected.set(type, [...(this.expected.get(type) ?? []), ...names]);
+  }
+
+  /** Forgets the workspace listings and `expect`ed items. */
+  refresh(): void {
+    this.cache.clear();
+    this.expected.clear();
+  }
+
+  /**
+   * The target workspace's item for `ref` (`ref`'s own item, if it is already there), or
+   * `undefined` if there is none, recorded in `result.kept`. Its name is, in order: `names`'
+   * for its ID, the reference's own, or its workspace's listing. With `withExpected`, an item
+   * `expect`ed by name counts as changing (`undefined`, with `changed` set).
+   */
+  async resolve(ref: ItemReference, names: ReadonlyMap<string, string>, result: ResolveProgress, withExpected: boolean): Promise<NamedItem | undefined> {
+    const label = ref.type.toLowerCase();
+    const keep = (message: string) => {
+      result.kept.push(message);
+      return undefined;
+    };
+
+    const target = await this.items(this.targetWorkspaceId, ref.type);
+    if (!target) {
+      return keep(`Kept ${label} ${ref.id}: couldn't list the target workspace's ${label}s.`);
+    }
+    const own = target.find((i) => sameId(i.id, ref.id));
+    if (own) {
+      return own;
+    }
+    // All zeros names no workspace to look the item's name up in.
+    const source = ref.workspaceId && !sameId(ref.workspaceId, CURRENT_WORKSPACE_ID) ? ref.workspaceId : undefined;
+    let name = names.get(ref.id.toLowerCase()) ?? ref.name;
+    if (!name && source && !sameId(source, this.targetWorkspaceId)) {
+      name = (await this.items(source, ref.type))?.find((i) => sameId(i.id, ref.id))?.displayName;
+    }
+    const where = source ? ` (in workspace ${source})` : '';
+    if (!name) {
+      return keep(`Kept ${label} ${ref.id}${where}: it isn't in the target workspace, and its name is unknown.`);
+    }
+    const match = findByName(target, name);
+    const expected = !match && withExpected ? findByName((this.expected.get(ref.type) ?? []).map((n) => ({ displayName: n })), name) : undefined;
+    if (expected) {
+      result.replaced.push(`${ref.type} "${expected.displayName}": ${ref.id} → the one this command creates`);
+      result.changed = true;
+      return undefined;
+    }
+    if (!match) {
+      return keep(`Kept ${label} "${name}"${where}: the target workspace has no ${label} with that name.`);
+    }
+    result.replaced.push(`${ref.type} "${match.displayName}": ${ref.id} → ${match.id}`);
+    result.changed = true;
+    return match;
+  }
+
+  /** A workspace's items of one type, or `undefined` if they can't be listed (e.g. no access). */
+  private items(workspaceId: string, type: ReferencedItemType): Promise<NamedItem[] | undefined> {
+    const key = `${workspaceId.toLowerCase()}/${type}`;
+    let items = this.cache.get(key);
+    if (!items) {
+      items = this.list(workspaceId, type).catch(() => undefined);
+      this.cache.set(key, items);
+    }
+    return items;
+  }
+}
+
 /**
  * Points references at one target workspace's items. Workspace listings are cached, so
  * create one per upload command and use it for every notebook in it.
  */
 export class ReferenceMapper {
-  private readonly cache = new Map<string, Promise<NamedItem[] | undefined>>();
-  /** Names of items not in the target workspace yet that will be by the time of upload (`expect`). */
-  private readonly expected = new Map<ReferencedItemType, string[]>();
+  private readonly resolver: ItemResolver;
   /** Every reference warned about by `retarget` so far. */
   readonly kept: string[] = [];
 
   constructor(
-    private readonly list: ListItems,
+    list: ListItems,
     readonly targetWorkspaceId: string,
     private readonly settings: ReferenceSettings = DEFAULT_REFERENCE_SETTINGS,
     private readonly options: ReferenceMapperOptions = {},
-  ) {}
+  ) {
+    this.resolver = new ItemResolver(list, targetWorkspaceId);
+  }
 
   /**
    * The `.py` with its references pointed at the target workspace, as the settings say.
@@ -146,7 +239,7 @@ export class ReferenceMapper {
    * `retarget` never uses them. Call `refresh` once they exist.
    */
   expect(type: ReferencedItemType, names: readonly string[]): void {
-    this.expected.set(type, [...(this.expected.get(type) ?? []), ...names]);
+    this.resolver.expect(type, names);
   }
 
   /**
@@ -154,8 +247,7 @@ export class ReferenceMapper {
    * after items were created in or deleted from the target workspace during this command.
    */
   refresh(): void {
-    this.cache.clear();
-    this.expected.clear();
+    this.resolver.refresh();
     this.options.onRefresh?.();
   }
 
@@ -261,48 +353,8 @@ export class ReferenceMapper {
     return names;
   }
 
-  /**
-   * The target workspace's item for `ref` (`ref`'s own item, if it is already there), or
-   * `undefined` if there is none, recorded in `result.kept`.
-   */
-  private async resolve(ref: Reference, result: Progress): Promise<NamedItem | undefined> {
-    const label = ref.type.toLowerCase();
-    const keep = (message: string) => {
-      result.kept.push(message);
-      return undefined;
-    };
-
-    const target = await this.items(this.targetWorkspaceId, ref.type);
-    if (!target) {
-      return keep(`Kept ${label} ${ref.id}: couldn't list the target workspace's ${label}s.`);
-    }
-    const own = target.find((i) => sameId(i.id, ref.id));
-    if (own) {
-      return own;
-    }
-    // All zeros names no workspace to look the item's name up in.
-    const source = ref.workspaceId && !sameId(ref.workspaceId, CURRENT_WORKSPACE_ID) ? ref.workspaceId : undefined;
-    let name = result.names.get(ref.id.toLowerCase()) ?? ref.name;
-    if (!name && source && !sameId(source, this.targetWorkspaceId)) {
-      name = (await this.items(source, ref.type))?.find((i) => sameId(i.id, ref.id))?.displayName;
-    }
-    const where = source ? ` (in workspace ${source})` : '';
-    if (!name) {
-      return keep(`Kept ${label} ${ref.id}${where}: it isn't in the target workspace, and its name is unknown.`);
-    }
-    const match = findByName(target, name);
-    const expected = !match && result.withExpected ? findByName((this.expected.get(ref.type) ?? []).map((n) => ({ displayName: n })), name) : undefined;
-    if (expected) {
-      result.replaced.push(`${ref.type} "${expected.displayName}": ${ref.id} → the one this command creates`);
-      result.changed = true;
-      return undefined;
-    }
-    if (!match) {
-      return keep(`Kept ${label} "${name}"${where}: the target workspace has no ${label} with that name.`);
-    }
-    result.replaced.push(`${ref.type} "${match.displayName}": ${ref.id} → ${match.id}`);
-    result.changed = true;
-    return match;
+  private resolve(ref: ItemReference, result: Progress): Promise<NamedItem | undefined> {
+    return this.resolver.resolve(ref, result.names, result, result.withExpected);
   }
 
   /** Points a reference's workspace at the target (all zeros too, as Fabric would replace it). */
@@ -313,19 +365,8 @@ export class ReferenceMapper {
       result.changed = true;
     }
   }
-
-  /** A workspace's items of one type, or `undefined` if they can't be listed (e.g. no access). */
-  private items(workspaceId: string, type: ReferencedItemType): Promise<NamedItem[] | undefined> {
-    const key = `${workspaceId.toLowerCase()}/${type}`;
-    let items = this.cache.get(key);
-    if (!items) {
-      items = this.list(workspaceId, type).catch(() => undefined);
-      this.cache.set(key, items);
-    }
-    return items;
-  }
 }
 
-function sameId(a: string, b: string): boolean {
+export function sameId(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }

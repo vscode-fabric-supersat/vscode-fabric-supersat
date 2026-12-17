@@ -1,7 +1,7 @@
 /**
  * The project's local settings file, `.fabric-supersat/settings.yaml` (git-ignored, for
- * people to read and edit): the selected workspace's name. The notebook settings, which
- * are committed, are in `src/fabric-supersat.yaml` (see `notebooks/notebookSettings.ts`).
+ * people to read and edit): the selected workspace's name. The item settings, which
+ * are committed, are in `src/fabric-supersat.yaml` (see `items/itemSettings.ts`).
  *
  * In Restricted Mode (an untrusted folder), and without a writable folder, the file is
  * neither read nor written: whoever supplied the folder could have chosen its workspace.
