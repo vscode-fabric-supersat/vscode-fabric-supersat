@@ -340,7 +340,7 @@ const mText = (text: string) => text.replace(/"/g, '""');
  * as the portal writes them in "current workspace" mode: `workspaceId = "."`, then
  * `lakehouseName = "…"` for a lakehouse or `displayName = "…"` for a warehouse. `names` gives
  * each item's name (by lowercase ID). A destination in another workspace, or whose item has no
- * name, is skipped, saying why; sources are left as they are. The workspace step is changed
+ * name, or with no workspace step before it, is skipped, saying why; sources are left as they are. The workspace step is changed
  * only when every reference after it in its query is.
  */
 export function toCurrentWorkspace(pq: string, ownWorkspaceId: string, names: ReadonlyMap<string, string>, workspaceLabel?: (id: string) => string | undefined): CurrentWorkspaceResult {
@@ -358,7 +358,9 @@ export function toCurrentWorkspace(pq: string, ownWorkspaceId: string, names: Re
     }
     const name = names.get(r.id.toLowerCase());
     let reason: string | undefined;
-    if (r.workspaceId && r.workspaceId.toLowerCase() !== ownWorkspaceId.toLowerCase()) {
+    if (!r.workspaceKeySpan) {
+      reason = 'its query has no workspace step to write as the current workspace';
+    } else if (r.workspaceId && r.workspaceId.toLowerCase() !== ownWorkspaceId.toLowerCase()) {
       reason = `it's in workspace "${workspaceLabel?.(r.workspaceId) ?? r.workspaceId}", not the dataflow's own`;
     } else if (!name) {
       reason = `ID ${r.id} isn't in the items cache, so its name isn't known`;

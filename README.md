@@ -13,8 +13,9 @@ Figure 1: Fabric Supersat Usage Example
 - Notebook `.py` ◄-►  `.ipynb` continuous two-way file sync.
 - Notebook `.ipynb` editor and local kernel runner provided by Microsoft's [Jupyter extension](https://marketplace.visualstudio.com/items?itemName=ms-toolsai.jupyter).
 - Notebook `.ipynb` run local copy on remote Fabric kernel, see [Running Notebooks with Fabric Data Engineering](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/fabric-data-engineering).
-- Environment: Fabric Environment item type handling.
-- Sync: Local `src/` ◄-►  Workspace two-way sync (with compare, changed, and lakehouse/environment ID replace/keep).
+- Environments: Fabric Environment item type handling.
+- Dataflows: Fabric Dataflow Gen2 item type handling.
+- Sync: Local `src/` ◄-►  Workspace two-way sync (with compare, changed, and lakehouse/warehouse/environment ID replace/keep).
 
 ## Quality Assurances
 
@@ -80,6 +81,7 @@ Start at the [User Guide](https://vscode-fabric-supersat.github.io/vscode-fabric
   - [Downloading and Uploading](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#downloading-and-uploading)
   - [Creating and Deleting](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#creating-and-deleting)
   - [Comparing and Syncing](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#comparing-and-syncing)
+  - [Lakehouses and Warehouses](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#lakehouses-and-warehouses)
   - [Description and Folder](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#description-and-folder)
 - [Syncing and Comparing with a Workspace](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/sync-and-compare)
   - [Syncing with a Workspace](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/sync-and-compare#syncing-with-a-workspace)

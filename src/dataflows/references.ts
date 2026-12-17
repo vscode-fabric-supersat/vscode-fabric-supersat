@@ -190,6 +190,9 @@ export class DataflowReferenceMapper {
     /** Replacements by span start: the new text for each ID that changes. */
     const edits = new Map<number, { end: number; text: string }>();
     const resolved = new Map<string, Promise<NamedItem | undefined>>();
+    /** Workspace steps (by start) that lead to an item kept as it is: their other items are warned about. */
+    const keptSteps = new Set<number>();
+    const pointed: DataflowReference[] = [];
     for (const reference of references) {
       const key = `${reference.type}/${reference.id.toLowerCase()}`;
       let found = resolved.get(key);
@@ -200,13 +203,24 @@ export class DataflowReferenceMapper {
       }
       const item = await found;
       if (!item) {
+        if (reference.workspaceSpan) {
+          keptSteps.add(reference.workspaceSpan.start);
+        }
         continue;
       }
+      pointed.push(reference);
       if (!sameId(item.id, reference.id)) {
         edits.set(reference.idSpan.start, { end: reference.idSpan.end, text: item.id });
       }
       if (reference.workspaceSpan && reference.workspaceId && !sameId(reference.workspaceId, this.targetWorkspaceId)) {
         edits.set(reference.workspaceSpan.start, { end: reference.workspaceSpan.end, text: this.targetWorkspaceId });
+      }
+    }
+    // Two items through one workspace step (written by hand: Fabric writes a step per item) can't
+    // both be right once one is pointed at the target and the other kept: say so.
+    for (const r of pointed) {
+      if (r.workspaceSpan && keptSteps.has(r.workspaceSpan.start)) {
+        progress.kept.push(`Check query "${r.queryName}": its ${r.type.toLowerCase()} ${r.id} was pointed at the target workspace, but another item through the same workspace step was kept.`);
       }
     }
     // Repeated IDs were resolved once: a log line each.

@@ -2,7 +2,7 @@
 
 ## [0.2.0]
 
-- Feature: **Dataflows** #2.
+- Feature: **Dataflows** Fabric Dataflow Gen2 item type handling, with lakehouse/warehouse destinations #2.
 
 ## [0.1.6]
 

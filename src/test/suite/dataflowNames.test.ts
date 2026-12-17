@@ -157,6 +157,11 @@ suite('Dataflow names', () => {
     const unknown = toCurrentWorkspace(PORTAL, DEV, new Map([[IDS.lakehouse, 'Dest "Lake"']]));
     assert.match(queryBlock(unknown.pq, 'Orders_DataDestination'), /workspaceId = "\."\]\}\[Data\],\r\n {2}Navigation_2 = Navigation_1\{\[lakehouseName = "Dest ""Lake"""\]\}/);
     assert.deepStrictEqual(unknown.skipped, [`query "Regions_DataDestination": warehouse ID ${IDS.warehouse}: ID ${IDS.warehouse} isn't in the items cache, so its name isn't known`]);
+    // Written by hand with no workspace step: nothing to write as "." before the name.
+    const noStep = `section Section1;\r\n[DataDestinations = {[Definition = [Kind = "Reference", QueryName = "T_DataDestination"]]}]\r\nshared T_DataDestination = let\r\n  Source = Lakehouse.Contents([]),\r\n  Nav = Source{[lakehouseId = "${IDS.lakehouse}"]}[Data]\r\nin\r\n  Nav;\r\n`;
+    const none = toCurrentWorkspace(noStep, DEV, new Map([[IDS.lakehouse, 'DestLakehouse']]));
+    assert.strictEqual(none.pq, noStep);
+    assert.deepStrictEqual(none.skipped, [`query "T_DataDestination": lakehouse ID ${IDS.lakehouse}: its query has no workspace step to write as the current workspace`]);
   });
 });
 

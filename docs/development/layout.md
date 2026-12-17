@@ -18,7 +18,8 @@ src/
     tenants.ts        lists the user's Entra tenants
   features/           one file per group of commands, each a Feature listed in index.ts; also the notebook
                       editor and kernel (notebooks.ts, ipynbRunner.ts) and .py/.ipynb sync (notebookSync.ts);
-                      the commands parts-as-files kinds share (partsItems.ts, partsTools.ts)
+                      the commands parts-as-files kinds share (partsItems.ts, partsTools.ts); the names in
+                      <Name>.yaml kept in step with the content, for notebooks and dataflows (namesSync.ts)
   items/              what every item kind shares: kinds.ts *, bulk commands (bulk.ts *), deleting in Fabric,
                       the compare caches (compareCache.ts), and parts-as-files items (parts/: definition.ts *,
                       files, download and upload in transfer.ts, fetch, compare and cache), src/fabric-supersat.yaml
@@ -32,7 +33,9 @@ src/
                       (knownText.ts *)
   environments/       environments as files: their parts spec, local files, transfer, compare, publish;
                       their known uses and checks (uses.ts *), for the workspace report and Delete Environment
-  dataflows/          Dataflows Gen2 as files: their parts spec (definition.ts *), local files, transfer
+  dataflows/          Dataflows Gen2 as files: their parts spec (definition.ts *), local files, transfer;
+                      lakehouse/warehouse references in mashup.pq (references.ts *), their names in
+                      <Name>.yaml and Use Current Workspace (referenceNames.ts *), the hover (mashupHover.ts *)
   fde/                the only code that knows Microsoft's Fabric Data Engineering extension (no public API;
                       layout as of its 1.28.0 and 1.28.1), so a change in it means a change here only
   workspace/          selected workspace (by name), .fabric-supersat/settings.yaml, workspace information,

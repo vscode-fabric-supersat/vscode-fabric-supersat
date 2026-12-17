@@ -11,8 +11,8 @@
 | **Make the workspace match src/** | Uploaded, overwriting Fabric's | Created in Fabric | Deleted in Fabric |
 | **Make src/ match the workspace** | Downloaded, replacing the local files | Local files deleted | Downloaded |
 
-1. **It checks** that each notebook's lakehouse and environment [names match its header](notebooks.md#names-that-dont-match-the-header), and asks what to do about any that don't.
-2. **It fetches every notebook, environment and dataflow from Fabric**, so it never acts on an out-of-date copy, and [compares](#comparing-with-a-workspace) them, description and folder included. Making `src/` match the workspace includes the lakehouse and environment IDs, so notebooks whose IDs differ are downloaded.
+1. **It checks** that each notebook's lakehouse and environment [names match its header](notebooks.md#names-that-dont-match-the-header), and each dataflow's lakehouse and warehouse [names its mashup.pq](dataflows.md#lakehouse-and-warehouse-names), and asks what to do about any that don't.
+2. **It fetches every notebook, environment and dataflow from Fabric**, so it never acts on an out-of-date copy, and [compares](#comparing-with-a-workspace) them, description and folder included. Making `src/` match the workspace includes the lakehouse, warehouse and environment IDs, so notebooks and dataflows whose IDs differ are downloaded.
 3. **It lists what would change**, each with its diff, all ticked. Untick any to leave them alone.
 4. **It asks you to confirm**, then uploads, downloads and deletes exactly as the upload, download and delete commands do. Changes run in an order that keeps notebooks and their environments consistent. One failure doesn't stop the rest.
 

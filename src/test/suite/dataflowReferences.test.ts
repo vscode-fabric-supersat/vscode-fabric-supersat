@@ -51,6 +51,16 @@ suite('Dataflow references', () => {
     assert.deepStrictEqual(findDataflowReferences(`section Section1;\nshared #"My ""Query""" = let Source = "${IDS.lakehouse}" in Source;\n`), []);
   });
 
+  test('two items through one workspace step (written by hand), one with no match in the target: both are pointed or kept as found, with a warning to check the query', async () => {
+    const shared = `section Section1;\nshared Both = let\n  Source = Lakehouse.Contents([]),\n  Ws = Source{[workspaceId = "${DEV}"]}[Data],\n  A = Ws{[lakehouseId = "${IDS.lakehouse}"]}[Data],\n  B = Ws{[lakehouseId = "${IDS.warehouse}"]}[Data]\nin\n  A;\n`;
+    const result = await new DataflowReferenceMapper(list, TEST).retarget(shared);
+    assert.ok(result.pq.includes(`lakehouseId = "${TEST_LAKEHOUSE}"`));
+    assert.deepStrictEqual(
+      result.kept.filter((line) => line.startsWith('Check')),
+      [`Check query "Both": its lakehouse ${IDS.lakehouse} was pointed at the target workspace, but another item through the same workspace step was kept.`],
+    );
+  });
+
   test('the portal\'s destinations: those picked by ID are found and pointed at the target\'s items; those picked in the current workspace (by name) are left as they are', async () => {
     const pq = DATAFLOW_PORTAL_DESTINATIONS.parts['mashup.pq'];
     assert.deepStrictEqual(
