@@ -1,16 +1,15 @@
 {
-  "latest": "v0.1",
+  "latest": "v0.2",
   "versions": [
+    "v0.2",
     "v0.1"
   ],
-  "betas": {
-    "v0.2-beta.2": "v0.2.0-beta.2",
-    "v0.2-beta.1": "v0.2.0-beta.1"
-  },
+  "betas": {},
   "built": {
     "v0.1-beta.1": "v0.1.6-beta.1",
     "v0.1": "v0.1.6",
     "v0.2-beta.1": "v0.2.0-beta.1",
-    "v0.2-beta.2": "v0.2.0-beta.2"
+    "v0.2-beta.2": "v0.2.0-beta.2",
+    "v0.2": "v0.2.0"
   }
 }
