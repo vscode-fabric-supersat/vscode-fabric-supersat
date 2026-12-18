@@ -29,6 +29,7 @@ Run them from the Command Palette (Ctrl+Shift+P or Cmd+Shift+P). **Where** says 
 | `Fabric Supersat: Delete Dataflow` | Deletes a dataflow locally, in the workspace, or both. See [Dataflows](dataflows.md). | |
 | `Fabric Supersat: Delete Environment` | Deletes an environment locally, in the workspace, or both. See [Environments](environments.md). | |
 | `Fabric Supersat: Delete Notebook` | Deletes a notebook locally, in the workspace, or both. See [Deleting a notebook](notebooks.md#deleting). | Toolbar **…**, Explorer |
+| `Fabric Supersat: Delete Old Dataflow Staging Items` | Deletes the old staging lakehouses and warehouses Fabric left in the selected workspace for its dataflows, those you pick, after you confirm and type the workspace name. The newest set is kept while the workspace has dataflows. See [Staging Items](dataflows.md#staging-items). | |
 | `Fabric Supersat: Download All Dataflows` | Downloads every dataflow in the selected workspace into `src/Dataflows`, skipping those without CI/CD support. See [Dataflows](dataflows.md). | |
 | `Fabric Supersat: Download All Environments` | Downloads every environment in the selected workspace into `src/Environments`. See [Environments](environments.md). | |
 | `Fabric Supersat: Download All Notebooks` | Downloads every [supported](notebooks.md#supported-notebooks) notebook in the selected workspace into `src/Notebooks`. See [Notebooks](notebooks.md). | |

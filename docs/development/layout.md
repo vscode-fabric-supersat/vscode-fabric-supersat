@@ -35,7 +35,8 @@ src/
                       their known uses and checks (uses.ts *), for the workspace report and Delete Environment
   dataflows/          Dataflows Gen2 as files: their parts spec (definition.ts *), local files, transfer;
                       lakehouse/warehouse references in mashup.pq (references.ts *), their names in
-                      <Name>.yaml and Use Current Workspace (referenceNames.ts *), the hover (mashupHover.ts *)
+                      <Name>.yaml and Use Current Workspace (referenceNames.ts *), the hover (mashupHover.ts *);
+                      staging sets for Delete Old Dataflow Staging Items (staging.ts *)
   fde/                the only code that knows Microsoft's Fabric Data Engineering extension (no public API;
                       layout as of its 1.28.0 and 1.28.1), so a change in it means a change here only
   workspace/          selected workspace (by name), .fabric-supersat/settings.yaml, workspace information,

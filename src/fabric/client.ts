@@ -43,6 +43,13 @@ export interface Item {
   folderId?: string;
 }
 
+/** The beta Item Relations API's answer: the items named, and how they relate. */
+export interface ItemRelations {
+  items?: { id: string; type: string; displayName: string; workspaceId: string }[];
+  /** `itemId` depends on `dependentOnItemId` (e.g. `HiddenInWorkspace`, `CascadeDelete`). */
+  relations?: { itemId: string; dependentOnItemId: string; relationType: string }[];
+}
+
 /** A workspace folder. */
 export interface Folder {
   id: string;
@@ -500,6 +507,24 @@ export class FabricClient {
   async deleteItem(workspaceId: string, kind: ItemKind, itemId: string): Promise<void> {
     // Fabric documents only 200, but a 202 is followed rather than taken as done.
     await this.send('DELETE', this.itemUrl(workspaceId, kind, itemId));
+  }
+
+  /**
+   * Deletes an item of any type, through the generic items API (for items that aren't an item
+   * kind, such as a dataflow's staging lakehouse or warehouse).
+   */
+  async deleteWorkspaceItem(workspaceId: string, itemId: string): Promise<void> {
+    await this.send('DELETE', `${this.workspaceUrl(workspaceId)}/items/${encodeURIComponent(itemId)}`);
+  }
+
+  /**
+   * An item's relations, from the **beta** Item Relations API: `upstream`, the items it depends
+   * on; `downstream`, those that depend on it. Not paged. Beta: its answers are shown as
+   * information only, never what a delete is decided by.
+   * https://learn.microsoft.com/rest/api/fabric/core/items/list-item-relations
+   */
+  listItemRelations(workspaceId: string, itemId: string, direction: 'upstream' | 'downstream'): Promise<ItemRelations> {
+    return this.get<ItemRelations>(`${this.workspaceUrl(workspaceId)}/items/${encodeURIComponent(itemId)}/relations/${direction}?beta=true`);
   }
 
   /** An item's URL in its kind's API, e.g. `/workspaces/{id}/environments/{id}`. */

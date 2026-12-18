@@ -892,15 +892,21 @@ export async function confirmDeleteAll(
     },
     button,
   );
-  if (choice !== button) {
-    return false;
-  }
+  return choice === button && (await typeWorkspaceName(workspace, command, `delete its ${count}`));
+}
+
+/**
+ * Asks the user to type the workspace's name (its label, if another workspace has the name), as
+ * the second confirmation of a delete in Fabric; `purpose` ends the prompt ("delete its 3
+ * notebooks"). True only if it was typed exactly.
+ */
+export async function typeWorkspaceName(workspace: ResolvedWorkspace, command: string, purpose: string): Promise<boolean> {
   // Another workspace with this name (e.g. "My workspace") is told apart by its label, which is what must be typed.
   const shown = workspaceLabel(workspace);
   const what = workspace.label ? 'the workspace name with the start of its ID' : 'the workspace name';
   const typed = await vscode.window.showInputBox({
     title: `Fabric: ${command} (${shown})`,
-    prompt: `Type ${what}, ${shown}, to delete its ${count}.`,
+    prompt: `Type ${what}, ${shown}, to ${purpose}.`,
     placeHolder: shown,
     ignoreFocusOut: true,
     validateInput: (value) => (value === shown ? undefined : `Type ${what} exactly, or press Escape to cancel.`),

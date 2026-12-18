@@ -24,6 +24,7 @@ import {
 } from '../notebooks/remote';
 import { fence, mdText } from '../util/markdown';
 import { toLf } from '../util/text';
+import { stagingReport, type StagingSetReport } from '../dataflows/staging';
 import { folderPathsOf, sameFolderPath } from '../notebooks/folders';
 import type { ReferenceMapper } from '../notebooks/references';
 import { type NameLookup, referenceDifferences, type YamlNames } from '../notebooks/referenceNames';
@@ -154,6 +155,8 @@ export interface WorkspaceMetadata {
   dataflows?: DataflowMetadata[];
   /** Local dataflows with no dataflow of the same name in the workspace. */
   onlyLocalDataflows?: OnlyLocalItem[];
+  /** The staging sets Fabric made for the workspace's dataflows, newest first (see `dataflows/staging.ts`); missing if the items couldn't be listed. */
+  dataflowStaging?: StagingSetReport[];
   notebooks: NotebookMetadata[];
   /** Local notebooks with no notebook of the same name in the workspace. */
   onlyLocal?: OnlyLocalNotebook[];
@@ -519,6 +522,14 @@ export async function collectWorkspaceMetadata(
     ...(uses ? { environmentUses: uses } : {}),
     dataflows: dataflows.sort((a, b) => a.name.localeCompare(b.name)),
     ...(onlyLocalDataflows ? { onlyLocalDataflows } : {}),
+    ...(itemsListed
+      ? {
+          dataflowStaging: stagingReport(items, (id) => {
+            const found = lakehouses.find((l) => l.id === id);
+            return !found ? undefined : 'tables' in found ? { names: found.tables.map((t) => String(t.name)) } : { unavailable: found.tablesUnavailable };
+          }),
+        }
+      : {}),
     notebooks,
     ...(onlyLocal ? { onlyLocal } : {}),
     ...(git ? { git } : {}),
@@ -1161,6 +1172,9 @@ export function renderMetadataMarkdown(m: WorkspaceMetadata, jsonFile = 'the .js
   } else {
     table(['Name', 'Folder', 'ID'], dataflows.map((d) => [d.name, d.folder, d.id]));
   }
+  if (m.dataflowStaging?.length) {
+    renderDataflowStaging(m.dataflowStaging, line, table);
+  }
 
   line('## All items');
   line();
@@ -1199,6 +1213,28 @@ export function renderMetadataMarkdown(m: WorkspaceMetadata, jsonFile = 'the .js
 }
 
 /** The "Environment uses" section: each environment's known uses and checks. */
+/** The staging sets Fabric made for the workspace's dataflows: the newest kept (while it has dataflows), the others for Delete Old Dataflow Staging Items. */
+function renderDataflowStaging(sets: readonly StagingSetReport[], line: (text?: string) => void, table: (headers: string[], rows: Cell[][]) => void): void {
+  line('### Staging items');
+  line();
+  line("The staging lakehouses and warehouses Fabric made for this workspace's dataflows, newest first. One set serves every dataflow; Fabric leaves the old ones behind.");
+  line();
+  const tables = (s: StagingSetReport): Cell =>
+    !s.tables ? undefined
+      : 'unavailable' in s.tables ? `not available: ${s.tables.unavailable}`
+      : `${s.tables.count}${s.tables.other.length ? ` (⚠ not named as staging names its tables: ${s.tables.other.join(', ')})` : ''}`;
+  table(
+    ['Made', 'Items', 'Lakehouse tables', 'Set'],
+    sets.map((s): Cell[] => [s.made, s.items.map((i) => `${i.name} (${i.type})`).join(', '), tables(s), s.kept ? 'Newest: kept' : 'Old']),
+  );
+  const old = sets.filter((s) => !s.kept).length;
+  if (old) {
+    const none = sets.every((s) => !s.kept) ? ' The workspace has no dataflows, so none is kept.' : '';
+    line(`${old} old set${old === 1 ? '' : 's'}.${none} "Delete Old Dataflow Staging Items" lists the old sets, with what is known about each, and deletes those you pick.`);
+    line();
+  }
+}
+
 function renderEnvironmentUses(entries: readonly EnvironmentEntry[], line: (text?: string) => void, table: (headers: string[], rows: Cell[][]) => void): void {
   line('### Environment uses');
   line();

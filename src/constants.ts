@@ -53,6 +53,7 @@ export const Commands = {
   newDataflow: `${ID_PREFIX}.newDataflow`,
   deleteDataflow: `${ID_PREFIX}.deleteDataflow`,
   deleteAllDataflows: `${ID_PREFIX}.deleteAllDataflows`,
+  deleteOldDataflowStagingItems: `${ID_PREFIX}.deleteOldDataflowStagingItems`,
   useCurrentWorkspaceForDataflow: `${ID_PREFIX}.useCurrentWorkspaceForDataflow`,
   useCurrentWorkspaceForAllDataflows: `${ID_PREFIX}.useCurrentWorkspaceForAllDataflows`,
   addItemDescription: `${ID_PREFIX}.addItemDescription`,

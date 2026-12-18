@@ -42,6 +42,7 @@ export async function run(): Promise<void> {
   await import('../suite/dataflows.test.js');
   await import('../suite/dataflowReferences.test.js');
   await import('../suite/dataflowNames.test.js');
+  await import('../suite/dataflowStaging.test.js');
   await import('../suite/environmentSync.test.js');
   await import('../suite/fdeStructureLog.test.js');
   await import('../suite/itemProperties.test.js');

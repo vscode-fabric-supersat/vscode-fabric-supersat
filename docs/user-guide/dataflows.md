@@ -25,7 +25,11 @@ One file per part of the dataflow's definition, exactly as Fabric sends them ([M
 
 `Fabric Supersat: Create New Dataflow` writes a new dataflow's files as Fabric makes a new one (an empty `mashup.pq`, fast copy and native queries off); nothing is created in Fabric until you upload it. `Fabric Supersat: Delete Dataflow` deletes it **Local Only**, **Workspace Only** or **Both**, as [notebooks](notebooks.md#deleting) are deleted, and `Fabric Supersat: Delete All Dataflows in Workspace` deletes every dataflow there, after you confirm and type the workspace name.
 
-Fabric makes a staging lakehouse and warehouse (`StagingLakehouseForDataflows_…`, `StagingWarehouseForDataflows_…`) in a workspace for its dataflows. They stay after the dataflows are deleted.
+### Staging Items
+
+Fabric makes a staging set in a workspace for its dataflows: a lakehouse (with its SQL analytics endpoint) and a warehouse, named with the time they were made (`StagingLakehouseForDataflows_…`, `StagingWarehouseForDataflows_…`). One set serves every dataflow there, hidden in the workspace. Once all the dataflows are deleted, Fabric shows the set and leaves it there, and the next dataflow gets a new set.
+
+`Fabric Supersat: Delete Old Dataflow Staging Items` lists the selected workspace's old sets, every set but the newest (or every set, if the workspace has no dataflows), with each set's lakehouse tables and, marked beta, the dataflows Fabric's Item Relations API links it to. The [workspace report](workspace.md#workspace-information) lists the sets too. Nothing is ticked: tick the sets to delete. While the workspace has dataflows, the newest set is kept, and can't be picked. Deleting a set deletes everything in it, including any data someone put there; its lakehouse files and warehouse contents aren't checked. You confirm, then type the workspace name.
 
 ## Comparing and Syncing
 

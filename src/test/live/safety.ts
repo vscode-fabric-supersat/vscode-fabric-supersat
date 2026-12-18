@@ -3,6 +3,7 @@
 import { type LiveConfig, SAME_NAME_VARIABLE } from './config';
 import type { Folder, Item, LiveFabric, Workspace } from './fabricRest';
 import { KINDS_BY_RANK } from '../../items/kinds';
+import { isStagingName } from '../../dataflows/staging';
 
 /**
  * Everything the live tests make starts with this: items, folders and lakehouses (whose SQL
@@ -22,15 +23,12 @@ export interface LiveWorkspaces {
 export class UnsafeWorkspaceError extends Error {}
 
 /**
- * Items Fabric makes itself in a workspace the first time a dataflow is made there: a staging
- * lakehouse (with its SQL analytics endpoint) and a staging warehouse, named with the time
- * (`StagingLakehouseForDataflows_20261217051408`, seen 2026-12-17). They aren't named with the
- * prefix, so the check accepts them, and the cleanup deletes them after everything else.
+ * Whether the tests (or Fabric, for them) made an item: its name has the prefix, or it's a
+ * dataflow staging item, which Fabric makes itself when a dataflow is made (see
+ * `dataflows/staging.ts`). Those aren't named with the prefix, so the check accepts them, and
+ * the cleanup deletes them after everything else.
  */
-export const DATAFLOW_STAGING = /^Staging(Lakehouse|Warehouse)ForDataflows_\d+$/;
-
-/** Whether the tests (or Fabric, for them) made an item: its name has the prefix, or it's a dataflow staging item. */
-export const madeForTests = (name: string): boolean => name.startsWith(PREFIX) || DATAFLOW_STAGING.test(name);
+export const madeForTests = (name: string): boolean => name.startsWith(PREFIX) || isStagingName(name);
 
 /** Types Fabric deletes with another item (a lakehouse's SQL analytics endpoint). */
 const DELETED_WITH_PARENT = new Set(['SQLEndpoint']);
@@ -95,7 +93,7 @@ export interface Deleted {
 export async function deleteMade(client: LiveFabric, workspaceId: string): Promise<Deleted> {
   const result: Deleted = { deleted: [], failed: [] };
   // Dataflow staging items last: Fabric made them for the dataflows.
-  const rank = (i: Item) => (DATAFLOW_STAGING.test(i.displayName) ? DELETE_ORDER.length + 1 : DELETE_ORDER.includes(i.type) ? DELETE_ORDER.indexOf(i.type) : DELETE_ORDER.length);
+  const rank = (i: Item) => (isStagingName(i.displayName) ? DELETE_ORDER.length + 1 : DELETE_ORDER.includes(i.type) ? DELETE_ORDER.indexOf(i.type) : DELETE_ORDER.length);
   const items = (await client.items(workspaceId)).filter((i) => madeForTests(i.displayName) && !DELETED_WITH_PARENT.has(i.type)).sort((a, b) => rank(a) - rank(b));
   for (const item of items) {
     await client.deleteItem(workspaceId, item.id).then(

@@ -183,6 +183,11 @@
         "category": "Fabric Supersat"
       },
       {
+        "command": "fabric-supersat.deleteOldDataflowStagingItems",
+        "title": "Delete Old Dataflow Staging Items",
+        "category": "Fabric Supersat"
+      },
+      {
         "command": "fabric-supersat.useCurrentWorkspaceForDataflow",
         "title": "Use Current Workspace for Dataflow Destinations",
         "category": "Fabric Supersat"

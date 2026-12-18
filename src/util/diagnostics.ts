@@ -83,7 +83,8 @@ export interface RequestRecord {
 
 export interface HistoryRecord {
   action: 'download' | 'upload' | 'delete' | 'publish';
-  kind: ItemKind;
+  /** The item kind, or for items that aren't one (a dataflow's staging items), their type. */
+  kind: ItemKind | 'lakehouse' | 'warehouse';
   /** The item's name. */
   item: string;
   workspace: string;
