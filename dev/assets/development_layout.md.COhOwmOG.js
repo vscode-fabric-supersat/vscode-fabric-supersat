@@ -1,4 +1,4 @@
-import{_ as n,o as a,c as e,a3 as t}from"./chunks/framework.CCzeFhtR.js";const u=JSON.parse('{"title":"Layout","description":"","frontmatter":{},"headers":[],"relativePath":"development/layout.md","filePath":"docs/development/layout.md"}'),p={name:"development/layout.md"};function i(l,s,o,r,c,d){return a(),e("div",null,[...s[0]||(s[0]=[t(`<h1 id="layout" tabindex="-1">Layout <a class="header-anchor" href="#layout" aria-label="Permalink to &quot;Layout&quot;">​</a></h1><p>Files marked <code>*</code> don&#39;t import <code>vscode</code>, so they run and are tested the same on desktop and web.</p><div class="language- vp-adaptive-theme"><button title="Copy Code" class="copy"></button><span class="lang"></span><pre class="shiki shiki-themes github-light github-dark vp-code" tabindex="0"><code><span class="line"><span>src/</span></span>
+import{_ as n,o as a,c as e,a3 as t}from"./chunks/framework.CCzeFhtR.js";const h=JSON.parse('{"title":"Layout","description":"","frontmatter":{},"headers":[],"relativePath":"development/layout.md","filePath":"docs/development/layout.md"}'),p={name:"development/layout.md"};function i(l,s,o,r,c,d){return a(),e("div",null,[...s[0]||(s[0]=[t(`<h1 id="layout" tabindex="-1">Layout <a class="header-anchor" href="#layout" aria-label="Permalink to &quot;Layout&quot;">​</a></h1><p>Files marked <code>*</code> don&#39;t import <code>vscode</code>, so they run and are tested the same on desktop and web.</p><div class="language- vp-adaptive-theme"><button title="Copy Code" class="copy"></button><span class="lang"></span><pre class="shiki shiki-themes github-light github-dark vp-code" tabindex="0"><code><span class="line"><span>src/</span></span>
 <span class="line"><span>  extension.ts        shared activation, used by both entry points</span></span>
 <span class="line"><span>  node/               desktop entry point (package.json &quot;main&quot;), Azure CLI sign-in (runs \`az\`), and the</span></span>
 <span class="line"><span>                      Linux and macOS backstop for VS Code&#39;s file watcher (folderTreeWatcher.ts, #17)</span></span>
@@ -11,7 +11,8 @@ import{_ as n,o as a,c as e,a3 as t}from"./chunks/framework.CCzeFhtR.js";const u
 <span class="line"><span>    tenants.ts        lists the user&#39;s Entra tenants</span></span>
 <span class="line"><span>  features/           one file per group of commands, each a Feature listed in index.ts; also the notebook</span></span>
 <span class="line"><span>                      editor and kernel (notebooks.ts, ipynbRunner.ts) and .py/.ipynb sync (notebookSync.ts);</span></span>
-<span class="line"><span>                      the commands parts-as-files kinds share (partsItems.ts, partsTools.ts)</span></span>
+<span class="line"><span>                      the commands parts-as-files kinds share (partsItems.ts, partsTools.ts); the names in</span></span>
+<span class="line"><span>                      &lt;Name&gt;.yaml kept in step with the content, for notebooks and dataflows (namesSync.ts)</span></span>
 <span class="line"><span>  items/              what every item kind shares: kinds.ts *, bulk commands (bulk.ts *), deleting in Fabric,</span></span>
 <span class="line"><span>                      the compare caches (compareCache.ts), and parts-as-files items (parts/: definition.ts *,</span></span>
 <span class="line"><span>                      files, download and upload in transfer.ts, fetch, compare and cache), src/fabric-supersat.yaml</span></span>
@@ -25,7 +26,10 @@ import{_ as n,o as a,c as e,a3 as t}from"./chunks/framework.CCzeFhtR.js";const u
 <span class="line"><span>                      (knownText.ts *)</span></span>
 <span class="line"><span>  environments/       environments as files: their parts spec, local files, transfer, compare, publish;</span></span>
 <span class="line"><span>                      their known uses and checks (uses.ts *), for the workspace report and Delete Environment</span></span>
-<span class="line"><span>  dataflows/          Dataflows Gen2 as files: their parts spec (definition.ts *), local files, transfer</span></span>
+<span class="line"><span>  dataflows/          Dataflows Gen2 as files: their parts spec (definition.ts *), local files, transfer;</span></span>
+<span class="line"><span>                      lakehouse/warehouse references in mashup.pq (references.ts *), their names in</span></span>
+<span class="line"><span>                      &lt;Name&gt;.yaml and Use Current Workspace (referenceNames.ts *), the hover (mashupHover.ts *);</span></span>
+<span class="line"><span>                      staging sets for Delete Old Dataflow Staging Items (staging.ts *)</span></span>
 <span class="line"><span>  fde/                the only code that knows Microsoft&#39;s Fabric Data Engineering extension (no public API;</span></span>
 <span class="line"><span>                      layout as of its 1.28.0 and 1.28.1), so a change in it means a change here only</span></span>
 <span class="line"><span>  workspace/          selected workspace (by name), .fabric-supersat/settings.yaml, workspace information,</span></span>
@@ -63,4 +67,4 @@ import{_ as n,o as a,c as e,a3 as t}from"./chunks/framework.CCzeFhtR.js";const u
 <span class="line"><span>                      a built .vsix, for release.yml)</span></span>
 <span class="line"><span>.vitepress/           the documentation site (VitePress): config.mts, theme/</span></span>
 <span class="line"><span>.github/workflows/    CI: build-vsix.yml type-checks, lints and packages the .vsix (no tests); release.yml</span></span>
-<span class="line"><span>                      publishes a version from its tag; build-docs.yml builds and publishes the documentation site</span></span></code></pre></div>`,3)])])}const h=n(p,[["render",i]]);export{u as __pageData,h as default};
+<span class="line"><span>                      publishes a version from its tag; build-docs.yml builds and publishes the documentation site</span></span></code></pre></div>`,3)])])}const u=n(p,[["render",i]]);export{h as __pageData,u as default};
