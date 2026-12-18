@@ -17,7 +17,7 @@ While `fabric-supersat.diagnostics.logToFiles` is on (the default), the extensio
 | File | Contents |
 | --- | --- |
 | `fabric-supersat.log` | A copy of the log, readable after VS Code closes. |
-| `history.jsonl` | One line per notebook or environment downloaded, uploaded, deleted in Fabric or published, whether it worked or not, with the lakehouse and environment IDs an upload changed. |
+| `history.jsonl` | One line per notebook, environment or dataflow downloaded, uploaded, deleted in Fabric or published, and per dataflow staging item deleted, whether it worked or not, with the lakehouse and environment IDs an upload changed. |
 | `requests.jsonl` | One line per Fabric request and long-running operation: what was asked, how long it took, retries and throttling. Never tokens or notebook contents. |
 
 Lines in all three name the command they're from, so they can be matched up.

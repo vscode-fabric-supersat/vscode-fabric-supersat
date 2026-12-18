@@ -3,7 +3,8 @@
  * staging sets (every set but the newest, or every set when it has no dataflows; see
  * `dataflows/staging.ts`), with what can be found out about each, and deletes the ones the user
  * picks, after a warning and the workspace's name typed. A kept set is listed but can't be
- * picked, and nothing starts ticked.
+ * picked, and nothing starts ticked. The workspace is listed again just before deleting: a set
+ * that has become one to keep since (a dataflow made meanwhile) isn't deleted.
  *
  * What is shown about a set, labelled by where it comes from: its lakehouse's tables (Fabric
  * API, GA), and under a beta label the dataflows the Item Relations API links it to. The beta
@@ -27,8 +28,10 @@ import {
   type StagingSetInfo,
 } from '../dataflows/staging';
 import type { FabricClient } from '../fabric/client';
+import { BULK_CONCURRENCY } from '../fabric/requestLimiter';
 import type { ItemsCache } from '../items/itemsCache';
 import { registerCommand } from '../util/commands';
+import { mapLimit } from '../util/concurrency';
 import { noteOutcome, recordHistory } from '../util/diagnostics';
 import { reportError } from '../util/errors';
 import { getLogger } from '../util/logger';
@@ -46,10 +49,11 @@ export const DELETE_OLD_STAGING_TITLE = 'Delete Old Dataflow Staging Items';
  */
 const RELATIONS_MAX_SETS = 20;
 
-/** What the command did: the items deleted, and those that failed (name and reason). */
+/** What the command did: the items deleted, those that failed (name and reason), and the picked sets kept after all (their times). */
 export interface StagingDeleteResult {
   deleted: string[];
   failed: { name: string; error: string }[];
+  kept: string[];
 }
 
 export const dataflowStaging: Feature = {
@@ -82,10 +86,14 @@ export async function deleteOldStagingItems(fabric: FabricClient, selected: Work
       return undefined;
     }
     const infos = await withProgress(`Checking ${old.length} old dataflow staging set${old.length === 1 ? '' : 's'}…`, () =>
-      Promise.all(old.map((set, i) => setInfo(fabric, workspace, set, i < RELATIONS_MAX_SETS))),
+      mapLimit(old, BULK_CONCURRENCY, (set, i) => setInfo(fabric, workspace, set, i < RELATIONS_MAX_SETS)).then((all) => all.filter((i): i is StagingSetInfo => !!i)),
     );
     const picked = await pickSets(workspace, kept, infos);
-    if (!picked?.length) {
+    if (!picked) {
+      return undefined;
+    }
+    if (!picked.length) {
+      notify('info', 'No staging set ticked: nothing deleted.');
       return undefined;
     }
     const count = `${picked.length} old staging set${picked.length === 1 ? '' : 's'}`;
@@ -94,7 +102,15 @@ export async function deleteOldStagingItems(fabric: FabricClient, selected: Work
     if (choice !== button || !(await typeWorkspaceName(workspace, DELETE_OLD_STAGING_TITLE, `delete its ${count}`))) {
       return undefined;
     }
-    const result = await withProgress(`Deleting ${count} from ${label}…`, () => deleteSets(fabric, workspace, picked.map((p) => p.set)));
+    // Listed again: a dataflow made while the user chose can make a picked set one to keep (the newest, while there are dataflows).
+    const keptNow = await withProgress(`Checking ${label} again…`, async () => {
+      const now = await fabric.listItems(workspace.id);
+      return new Set(splitStagingSets(stagingSets(now), { dataflows: hasDataflows(now) }).kept.flatMap((s) => s.items.map((i) => i.id)));
+    });
+    const isKept = (p: StagingSetInfo) => p.set.items.some((i) => keptNow.has(i.id));
+    const toDelete = picked.filter((p) => !isKept(p)).map((p) => p.set);
+    const result = await withProgress(`Deleting ${count} from ${label}…`, () => deleteSets(fabric, workspace, toDelete));
+    result.kept = picked.filter(isKept).map((p) => stagingSetTime(p.set));
     void items?.refreshWorkspace(workspace.id).catch((err) => getLogger().warn(`Couldn't refresh the items cache for ${label}`, err));
     report(workspace, result);
     return result;
@@ -180,7 +196,7 @@ function pickSets(workspace: ResolvedWorkspace, kept: readonly StagingSet[], inf
 
 /** Deletes each set's lakehouse (its SQL analytics endpoint goes with it) and warehouse; one failure doesn't stop the rest. */
 async function deleteSets(fabric: FabricClient, workspace: ResolvedWorkspace, sets: readonly StagingSet[]): Promise<StagingDeleteResult> {
-  const result: StagingDeleteResult = { deleted: [], failed: [] };
+  const result: StagingDeleteResult = { deleted: [], failed: [], kept: [] };
   for (const item of sets.flatMap(deletableItems)) {
     const kind = item.type === 'Lakehouse' ? 'lakehouse' : 'warehouse';
     try {
@@ -197,8 +213,15 @@ async function deleteSets(fabric: FabricClient, workspace: ResolvedWorkspace, se
   return result;
 }
 
-function report(workspace: ResolvedWorkspace, { deleted, failed }: StagingDeleteResult): void {
+function report(workspace: ResolvedWorkspace, { deleted, failed, kept }: StagingDeleteResult): void {
   const label = workspaceLabel(workspace);
+  if (kept.length) {
+    const sets = `staging set${kept.length === 1 ? '' : 's'} of ${kept.join(', ')}`;
+    notify('warning', `Not deleted: the ${sets}. ${label} changed while you chose, and ${kept.length === 1 ? 'it is' : 'they are'} now the newest, kept while it has dataflows.`);
+  }
+  if (!deleted.length && !failed.length) {
+    return;
+  }
   if (!failed.length) {
     notify('info', `Deleted ${deleted.length} dataflow staging item${deleted.length === 1 ? '' : 's'} from ${label}: ${deleted.map((n) => `"${n}"`).join(', ')}.`);
     return;

@@ -1212,7 +1212,6 @@ export function renderMetadataMarkdown(m: WorkspaceMetadata, jsonFile = 'the .js
   return `${out.join('\n').trimEnd()}\n`;
 }
 
-/** The "Environment uses" section: each environment's known uses and checks. */
 /** The staging sets Fabric made for the workspace's dataflows: the newest kept (while it has dataflows), the others for Delete Old Dataflow Staging Items. */
 function renderDataflowStaging(sets: readonly StagingSetReport[], line: (text?: string) => void, table: (headers: string[], rows: Cell[][]) => void): void {
   line('### Staging items');
@@ -1235,6 +1234,7 @@ function renderDataflowStaging(sets: readonly StagingSetReport[], line: (text?: 
   }
 }
 
+/** The "Environment uses" section: each environment's known uses and checks. */
 function renderEnvironmentUses(entries: readonly EnvironmentEntry[], line: (text?: string) => void, table: (headers: string[], rows: Cell[][]) => void): void {
   line('### Environment uses');
   line();

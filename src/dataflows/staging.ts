@@ -9,6 +9,8 @@
  * - Once the workspace's dataflows are all deleted, Fabric shows the set and leaves it there;
  *   the next dataflow gets a new set, so the old one stays, next to the new dataflows.
  * - Several dataflows made at once can make more than one set, seconds apart.
+ * - A set's items can be named a second apart (lakehouse `…022156`, warehouse `…022157`, seen
+ *   2026-12-18), so items made within `SET_SPREAD_MS` of each other are one set.
  * - A set's refreshes write Delta tables named `<32 hex digits>_<GUID>` (the GUID's hyphens
  *   written as `_002D`) in its lakehouse.
  * - No GA API tells a set in use from an old one: list and get answer the same for both. The
@@ -23,6 +25,9 @@
 /** A staging item's name: its kind and its UTC timestamp, `yyyyMMddHHmmss`. */
 export const DATAFLOW_STAGING = /^Staging(Lakehouse|Warehouse)ForDataflows_(\d{14})$/;
 
+/** Staging items whose names' times are this close (to the next one) are one set. */
+export const SET_SPREAD_MS = 60_000;
+
 /** Sets made this close to the newest count as the newest (several dataflows made at once). */
 export const NEWEST_WINDOW_MS = 3 * 60_000;
 
@@ -36,11 +41,11 @@ export interface StagingItem {
   readonly type: string;
 }
 
-/** The staging items made at one time. */
+/** The staging items made at one time (within `SET_SPREAD_MS` of each other). */
 export interface StagingSet {
-  /** The name's timestamp, `yyyyMMddHHmmss` (UTC). */
+  /** The newest item's timestamp, `yyyyMMddHHmmss` (UTC). */
   readonly stamp: string;
-  /** The timestamp, in milliseconds since 1970. */
+  /** That timestamp, in milliseconds since 1970. */
   readonly time: number;
   /** Its items: lakehouse, SQL analytics endpoint, warehouse (each may be missing). */
   readonly items: readonly StagingItem[];
@@ -68,25 +73,29 @@ export function stagingTime(stamp: string): number | undefined {
 
 /**
  * The workspace's staging sets, newest first: its lakehouses, SQL analytics endpoints and
- * warehouses with staging names, grouped by timestamp. Items of other types, or whose
- * timestamp isn't a real time, aren't Fabric's staging items and are left out.
+ * warehouses with staging names, grouped by their names' times (an item within `SET_SPREAD_MS`
+ * of the next newer one is in its set). Items of other types, or whose timestamp isn't a real
+ * time, aren't Fabric's staging items and are left out.
  */
 export function stagingSets(items: readonly StagingItem[]): StagingSet[] {
-  const sets = new Map<string, { stamp: string; time: number; items: StagingItem[] }>();
-  for (const item of items) {
+  const timed = items.flatMap((item) => {
     const stamp = DATAFLOW_STAGING.exec(item.displayName)?.[2];
     const time = stamp === undefined ? undefined : stagingTime(stamp);
-    if (stamp === undefined || time === undefined || !STAGING_TYPES.has(item.type)) {
-      continue;
+    return stamp === undefined || time === undefined || !STAGING_TYPES.has(item.type) ? [] : [{ item, stamp, time }];
+  });
+  timed.sort((a, b) => b.time - a.time);
+  const sets: { stamp: string; time: number; items: StagingItem[]; last: number }[] = [];
+  for (const t of timed) {
+    const current = sets[sets.length - 1];
+    if (current && current.last - t.time <= SET_SPREAD_MS) {
+      current.items.push(t.item);
+      current.last = t.time;
+    } else {
+      sets.push({ stamp: t.stamp, time: t.time, items: [t.item], last: t.time });
     }
-    const set = sets.get(stamp) ?? { stamp, time, items: [] };
-    set.items.push(item);
-    sets.set(stamp, set);
   }
   const order = (t: string) => ['Lakehouse', 'SQLEndpoint', 'Warehouse'].indexOf(t);
-  return [...sets.values()]
-    .map((s) => ({ ...s, items: [...s.items].sort((a, b) => order(a.type) - order(b.type)) }))
-    .sort((a, b) => b.time - a.time);
+  return sets.map(({ stamp, time, items: found }) => ({ stamp, time, items: [...found].sort((a, b) => order(a.type) - order(b.type) || a.displayName.localeCompare(b.displayName)) }));
 }
 
 /** Whether a workspace's items include a dataflow. */

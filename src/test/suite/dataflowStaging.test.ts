@@ -1,9 +1,12 @@
 // Dataflow staging sets for "Delete Old Dataflow Staging Items" (src/dataflows/staging.ts):
 // telling staging items by name, grouping them into sets, protecting the newest, the table check,
-// and the texts the picker and the confirmation show. Names and table names as Fabric made them
+// the texts the picker and the confirmation show, and the command itself with a fake Fabric. Names and table names as Fabric made them
 // in issue #21's spikes (2026-12-17).
 import * as assert from 'assert';
+import * as vscode from 'vscode';
 import { FabricClient } from '../../fabric/client';
+import { deleteOldStagingItems } from '../../features/dataflowStaging';
+import type { WorkspaceService } from '../../workspace/service';
 import { collectWorkspaceMetadata, renderMetadataMarkdown } from '../../workspace/metadata';
 import {
   deletableItems,
@@ -13,6 +16,7 @@ import {
   isStagingName,
   isStagingTableName,
   NEWEST_WINDOW_MS,
+  SET_SPREAD_MS,
   splitStagingSets,
   stagingSetParts,
   stagingSets,
@@ -67,12 +71,20 @@ suite('Dataflow staging sets', () => {
   });
 
   test('with dataflows, the newest set, and sets made within the window of it, are kept; older ones may be deleted', () => {
-    // A burst: two warehouses 2 s apart (issue #2's spike), then an older set an hour before.
-    const sets = stagingSets([...set('20261217120000'), ...set('20261217130000'), ...set('20261217130002', ['Warehouse'])]);
+    // Sets made 2 minutes apart (within the window), and an older set an hour before.
+    const sets = stagingSets([...set('20261217120000'), ...set('20261217125800'), ...set('20261217130000')]);
     const { kept, deletable } = splitStagingSets(sets, { dataflows: true });
-    assert.deepStrictEqual(kept.map((s) => s.stamp), ['20261217130002', '20261217130000']);
+    assert.deepStrictEqual(kept.map((s) => s.stamp), ['20261217130000', '20261217125800']);
     assert.deepStrictEqual(deletable.map((s) => s.stamp), ['20261217120000']);
-    assert.ok(NEWEST_WINDOW_MS >= 60_000);
+    assert.ok(NEWEST_WINDOW_MS > SET_SPREAD_MS);
+  });
+
+  test('items named up to a minute apart are one set: a lakehouse and warehouse a second apart (seen live), a burst’s extra warehouse 2 s later', () => {
+    const sets = stagingSets([...set('20261218022156', ['Lakehouse', 'SQLEndpoint']), ...set('20261218022157', ['Warehouse']), ...set('20261218022159', ['Warehouse'])]);
+    assert.strictEqual(sets.length, 1);
+    assert.strictEqual(sets[0].stamp, '20261218022159', 'named by its newest item');
+    assert.deepStrictEqual(sets[0].items.map((i) => i.type), ['Lakehouse', 'SQLEndpoint', 'Warehouse', 'Warehouse']);
+    assert.strictEqual(stagingSets([...set('20261218022156'), ...set('20261218022257')]).length, 2, 'over a minute apart: two sets');
   });
 
   test('with dataflows, a single set is the newest: nothing to delete; none at all gives nothing', () => {
@@ -182,5 +194,127 @@ suite('Dataflow staging sets in the workspace report', () => {
     assert.match(md, /\| 2026-12-17 12:00:00 UTC \| .* \| 2 \\\(⚠ not named as staging names its tables: sales\\\) \| Old \|/);
     assert.match(md, /1 old set\. "Delete Old Dataflow Staging Items" lists the old sets, with what is known about each, and deletes those you pick\./);
     assert.ok(md.indexOf('### Staging items') > md.indexOf('## Dataflows') && md.indexOf('### Staging items') < md.indexOf('## All items'));
+  });
+});
+
+suite('Delete Old Dataflow Staging Items (the command, with a fake Fabric)', () => {
+  type Win = { -readonly [K in keyof typeof vscode.window]: (typeof vscode.window)[K] };
+  const window = vscode.window as Win;
+  const workspace = { resolve: async () => ({ id: 'ws', name: 'Sales' }) } as unknown as WorkspaceService;
+  const OLD = '20261217120000';
+  const NEWEST = '20261217130000';
+  const listed = (stamps: string[], dataflow = true) => ({
+    value: [...stamps.flatMap((s) => set(s)), ...(dataflow ? [{ id: 'd1', type: 'Dataflow', displayName: 'Sales Load' }] : [])].map((i) => ({ ...i, workspaceId: 'ws' })),
+  });
+
+  /** Runs the command against `listings` (the item list's answers, in turn), picking every pickable set and confirming. */
+  async function runCommand(listings: unknown[], failDelete: string[] = []) {
+    const requests: string[] = [];
+    const shown: string[] = [];
+    const picker: { items: vscode.QuickPickItem[]; selectedAtShow: number; placeholder?: string } = { items: [], selectedAtShow: -1 };
+    let listing = 0;
+    const client = new FabricClient({
+      getToken: async () => 'tok',
+      delay: async () => undefined,
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const key = `${init?.method ?? 'GET'} ${url.pathname}`;
+        requests.push(key);
+        const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        if (key === 'GET /v1/workspaces/ws/items') {
+          return ok(listings[Math.min(listing++, listings.length - 1)]);
+        }
+        if (key.endsWith('/tables')) {
+          return ok({ data: [{ name: STAGING_TABLE }] });
+        }
+        if (key.endsWith('/relations/upstream')) {
+          assert.strictEqual(url.searchParams.get('beta'), 'true');
+          const itemId = url.pathname.split('/')[5];
+          return ok({
+            items: [{ id: 'd1', type: 'Dataflow', displayName: 'Sales Load', workspaceId: 'ws' }],
+            relations: [{ itemId, dependentOnItemId: 'd1', relationType: 'HiddenInWorkspace' }],
+          });
+        }
+        if (init?.method === 'DELETE') {
+          const id = url.pathname.split('/').pop()!;
+          return failDelete.includes(id) ? new Response(JSON.stringify({ errorCode: 'Forbidden', message: 'Not allowed' }), { status: 403 }) : new Response(null, { status: 200 });
+        }
+        return new Response(JSON.stringify({ message: `No route ${key}` }), { status: 404 });
+      }) as typeof fetch,
+    });
+    const original = { createQuickPick: window.createQuickPick, showWarningMessage: window.showWarningMessage, showInformationMessage: window.showInformationMessage, showInputBox: window.showInputBox };
+    window.createQuickPick = (() => {
+      const accept: (() => void)[] = [];
+      const hide: (() => void)[] = [];
+      const qp = {
+        items: [] as vscode.QuickPickItem[],
+        selectedItems: [] as vscode.QuickPickItem[],
+        onDidAccept: (f: () => void) => accept.push(f),
+        onDidHide: (f: () => void) => hide.push(f),
+        show: () =>
+          setTimeout(() => {
+            picker.items = qp.items;
+            picker.selectedAtShow = qp.selectedItems.length;
+            picker.placeholder = (qp as { placeholder?: string }).placeholder;
+            qp.selectedItems = qp.items.filter((i) => i.kind !== vscode.QuickPickItemKind.Separator);
+            accept.forEach((f) => f());
+          }, 0),
+        hide: () => hide.forEach((f) => f()),
+        dispose: () => undefined,
+      };
+      return qp;
+    }) as unknown as typeof window.createQuickPick;
+    window.showWarningMessage = (async (message: string, ...rest: unknown[]) => {
+      const options = typeof rest[0] === 'object' ? (rest[0] as vscode.MessageOptions) : undefined;
+      shown.push(`${message}${options?.detail ? ` | ${options.detail}` : ''}`);
+      return options?.modal ? rest.find((r) => typeof r === 'string' && r.startsWith('Delete ')) : undefined;
+    }) as typeof window.showWarningMessage;
+    window.showInformationMessage = (async (message: string) => (shown.push(message), undefined)) as typeof window.showInformationMessage;
+    window.showInputBox = (async (options: vscode.InputBoxOptions) => (shown.push(`input: ${options.prompt}`), options.placeHolder)) as typeof window.showInputBox;
+    try {
+      const result = await deleteOldStagingItems(client, workspace);
+      return { result, requests, shown, picker };
+    } finally {
+      Object.assign(window, original);
+    }
+  }
+
+  test('only the old set can be picked, none ticked; the beta links are shown; its lakehouse and warehouse are deleted, not the endpoint; the newest stays', async () => {
+    const { result, requests, shown, picker } = await runCommand([listed([OLD, NEWEST])]);
+    const pickable = picker.items.filter((i) => i.kind !== vscode.QuickPickItemKind.Separator);
+    assert.deepStrictEqual(pickable.map((i) => i.label), ['Staging set of 2026-12-17 12:00:00 UTC']);
+    assert.strictEqual(picker.items[0].label, 'Newest, kept: 2026-12-17 13:00:00 UTC (lakehouse, SQL analytics endpoint, warehouse)');
+    assert.strictEqual(picker.selectedAtShow, 0, 'nothing ticked');
+    assert.match(picker.placeholder ?? '', /The newest set is kept\.$/);
+    assert.match(pickable[0].detail ?? '', /Tables: 1 table, all named as staging names its tables\. ⚠ Item Relations \(beta\): linked to dataflow "Sales Load"\./);
+    assert.match(shown[0], /^Delete 1 old staging set in Sales\? \| "StagingLakehouseForDataflows_20261217120000" \(lakehouse, with its SQL analytics endpoint\), "StagingWarehouseForDataflows_20261217120000" \(warehouse\)\./);
+    assert.match(shown[0], /⚠ The beta Item Relations API links 1 of them to a dataflow\./);
+    assert.strictEqual(shown[1], 'input: Type the workspace name, Sales, to delete its 1 old staging set.');
+    assert.deepStrictEqual(requests.filter((r) => r.startsWith('DELETE')), [`DELETE /v1/workspaces/ws/items/Lakehouse-${OLD}`, `DELETE /v1/workspaces/ws/items/Warehouse-${OLD}`]);
+    assert.strictEqual(requests.filter((r) => r === 'GET /v1/workspaces/ws/items').length, 2, 'listed again before deleting');
+    assert.deepStrictEqual(result, { deleted: [`StagingLakehouseForDataflows_${OLD}`, `StagingWarehouseForDataflows_${OLD}`], failed: [], kept: [] });
+  });
+
+  test('listed again before deleting: a picked set that has become the newest (the newer one gone) is kept, and said so', async () => {
+    const { result, requests, shown } = await runCommand([listed([OLD, NEWEST]), listed([OLD])]);
+    assert.deepStrictEqual(requests.filter((r) => r.startsWith('DELETE')), []);
+    assert.deepStrictEqual(result?.kept, ['2026-12-17 12:00:00 UTC']);
+    assert.ok(shown.some((m) => m === 'Not deleted: the staging set of 2026-12-17 12:00:00 UTC. Sales changed while you chose, and it is now the newest, kept while it has dataflows.'), shown.join('\n'));
+  });
+
+  test('no dataflows: every set can be picked; one delete failing doesn’t stop the rest, and is said', async () => {
+    const { result, shown, picker } = await runCommand([listed([OLD, NEWEST], false)], [`Warehouse-${NEWEST}`]);
+    assert.deepStrictEqual(picker.items.filter((i) => i.kind !== vscode.QuickPickItemKind.Separator).length, 2);
+    assert.match(picker.placeholder ?? '', /None is kept: the workspace has no dataflows\.$/);
+    assert.deepStrictEqual(result?.failed.map((f) => f.name), [`StagingWarehouseForDataflows_${NEWEST}`]);
+    assert.strictEqual(result?.deleted.length, 3);
+    assert.ok(shown.some((m) => /^Deleted .*Couldn't delete "StagingWarehouseForDataflows_20261217130000" \(.*\) in Sales\.$/.test(m)), shown.join('\n'));
+  });
+
+  test('only the newest set, with dataflows: nothing to delete, nothing asked', async () => {
+    const { result, shown, requests } = await runCommand([listed([NEWEST])]);
+    assert.strictEqual(result, undefined);
+    assert.deepStrictEqual(shown, ['Sales has only its newest dataflow staging set (2026-12-17 13:00:00 UTC), which is kept while it has dataflows: nothing to delete.']);
+    assert.ok(!requests.some((r) => r.startsWith('DELETE')));
   });
 });
