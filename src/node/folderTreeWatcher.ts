@@ -243,7 +243,8 @@ class Tree implements FolderTreeWatcher {
    */
   private async attach(report: boolean): Promise<void> {
     for (;;) {
-      if (this.stopped) {
+      // Already open: the waiting parent watch can queue several attaches for one folder made (#23).
+      if (this.stopped || this.top) {
         return;
       }
       const info = await folderInfo(this.root);

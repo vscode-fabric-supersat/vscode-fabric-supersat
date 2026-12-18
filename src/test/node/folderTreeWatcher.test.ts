@@ -194,6 +194,29 @@ for (const recursive of MODES) {
       assert.ok(!events.includes('create Notebooks/Load/Load.py'), events.join(', '));
     });
 
+    test('opens the top folder once when the waiting parent watch sends several events (#23)', async () => {
+      // Fake watches: the parent's events are sent by hand; open counts the watches not closed.
+      let parentEvent: ((name: string | undefined) => void) | undefined;
+      const open = new Map<string, number>();
+      await start('Notebooks', {
+        watch: (folder, onEvent) => {
+          if (folder === tmp) {
+            parentEvent = onEvent;
+          }
+          open.set(folder, (open.get(folder) ?? 0) + 1);
+          return { close: () => open.set(folder, (open.get(folder) ?? 0) - 1) };
+        },
+      });
+      write('Notebooks/Clean/Clean.py');
+      parentEvent?.('Notebooks');
+      parentEvent?.('Notebooks');
+      await seen('create Notebooks/Clean/Clean.py');
+      await quiet();
+      assert.deepStrictEqual(events, ['create Notebooks/Clean/Clean.py']);
+      assert.strictEqual(open.get(path.join(tmp, 'Notebooks')), 1);
+      assert.strictEqual(open.get(tmp), 0);
+    });
+
     // macOS: a watch started or stopped restarts the stream every watch shares, losing its events
     // (#20); every tree is read again shortly after. Here no event arrives at all.
     if (recursive) {

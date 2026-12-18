@@ -5,6 +5,7 @@
 - Feature: **Dataflows** Fabric Dataflow Gen2 item type handling, with lakehouse/warehouse destinations #2.
 - Feature: **Delete Old Dataflow Staging Items** deletes the old staging lakehouses and warehouses Fabric leaves behind for dataflows #21.
 - Fix: **Workspace Report** lakehouse tables were never listed #22.
+- Fix: **Folder watcher** files of a folder made while watched were reported created twice #23.
 
 ## [0.1.6]
 
