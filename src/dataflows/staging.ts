@@ -24,7 +24,7 @@
 export const DATAFLOW_STAGING = /^Staging(Lakehouse|Warehouse)ForDataflows_(\d{14})$/;
 
 /** Sets made this close to the newest count as the newest (several dataflows made at once). */
-export const NEWEST_WINDOW_MS = 5 * 60_000;
+export const NEWEST_WINDOW_MS = 3 * 60_000;
 
 /** The item types a staging set is made of. */
 const STAGING_TYPES = new Set(['Lakehouse', 'SQLEndpoint', 'Warehouse']);

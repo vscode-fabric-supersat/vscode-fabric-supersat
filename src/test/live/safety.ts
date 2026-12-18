@@ -11,6 +11,16 @@ import { isStagingName } from '../../dataflows/staging';
  * lakehouse name.
  */
 export const PREFIX = 'LiveTest_';
+/**
+ * The start of a dataflow's name made in Prod by `prepareLiveRun`, before VS Code starts, so Fabric
+ * makes the staging set the staging test (suite.ts) needs as an old one while the other tests run.
+ */
+export const STAGING_OLD_DATAFLOW = `${PREFIX}StagingOld`;
+/**
+ * A name unique to this run: Fabric can refuse a deleted item's name for many minutes
+ * (ItemDisplayNameNotAvailableYet; over 20 minutes seen for a dataflow, 2026-12-18).
+ */
+export const runName = (start: string): string => `${start}_${Date.now()}`;
 /** Each live test workspace's description must contain this. */
 export const MARKER = 'fabric-supersat-live-tests';
 
@@ -211,13 +221,15 @@ export async function sameNamePair(client: LiveFabric, dev: Workspace, log: (lin
 
 /**
  * What the live runners do before VS Code starts: the safety check (throws, so nothing runs),
- * then deleting what an earlier run left. Unless `FABRIC_LIVE_SAME_NAME=0`, also the pair named
+ * then deleting what an earlier run left, then making `STAGING_OLD_DATAFLOW` in Prod (the suite
+ * makes it if this couldn't). Unless `FABRIC_LIVE_SAME_NAME=0`, also the pair named
  * "My workspace" (created if missing), and its leftovers (prefixed items only, in both). The
  * pair failing doesn't stop the run: it's said here, and the pair's tests fail with the reason.
  */
 export async function prepareLiveRun(client: LiveFabric, config: LiveConfig, log: (line: string) => void = console.log): Promise<LiveWorkspaces> {
   const workspaces = await checkWorkspaces(client, config);
   await deleteLeftovers(client, workspaces, log);
+  await client.createDataflow(workspaces.prod.id, runName(STAGING_OLD_DATAFLOW)).catch((err: unknown) => log(`Couldn't make ${STAGING_OLD_DATAFLOW} in Prod (the suite makes it): ${String(err)}`));
   if (config.sameName) {
     try {
       const pair = await sameNamePair(client, workspaces.dev, log);

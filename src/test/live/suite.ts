@@ -9,10 +9,12 @@
 // it runs in a browser too.
 import * as assert from 'assert';
 import * as vscode from 'vscode';
+import { deletableItems, NEWEST_WINDOW_MS, splitStagingSets, type StagingSet, stagingSets, stagingSetTime } from '../../dataflows/staging';
+import type { StagingDeleteResult } from '../../features/dataflowStaging';
 import { workspaceLabels } from '../../items/cache';
 import { type LiveConfig, PUBLISH_VARIABLE, SAME_NAME_VARIABLE } from './config';
 import { type LiveFabric, type Item, type Workspace } from './fabricRest';
-import { checkWorkspaces, deleteMade, PREFIX, type LiveWorkspaces, SAME_NAME, SAME_NAME_RENAMED, type SameNamePair, sameNamePair } from './safety';
+import { checkWorkspaces, deleteMade, PREFIX, runName, STAGING_OLD_DATAFLOW, type LiveWorkspaces, SAME_NAME, SAME_NAME_RENAMED, type SameNamePair, sameNamePair } from './safety';
 import { type Answered, confirm, confirmPick, confirmType, dismiss, format, pick, type Prompt, Prompts, press, strip, type } from './prompts';
 import { waitFor } from './waitFor';
 
@@ -46,6 +48,10 @@ const DATAFLOW2 = `${PREFIX}Dataflow2`;
 const DATAFLOW3 = `${PREFIX}Dataflow3`;
 const DATAFLOW4 = `${PREFIX}Dataflow4`;
 const DATAFLOW_DEST = `${PREFIX}DataflowDest`;
+/** The start of the name of the dataflow made in Prod after STAGING_OLD_DATAFLOW's is deleted, so Fabric makes a new staging set next to the old one. */
+const STAGING_DATAFLOW = `${PREFIX}StagingDataflow`;
+/** The command's title, as its prompts show it: a rule matches the exact wording. */
+const DELETE_OLD_STAGING_TITLE = 'Delete Old Dataflow Staging Items';
 const LIBRARY = 'live_helper.py';
 /** The custom library's content: non-ASCII, to show it comes back byte for byte. */
 const LIBRARY_TEXT = 'def greet():\n    return "héllo from the live tests"\n';
@@ -150,6 +156,52 @@ ${code}
 const prompts = new Prompts();
 let ws: LiveWorkspaces;
 let root: vscode.Uri;
+/** The staging sets made in Prod for the staging test, in the background from suiteSetup on, or why they couldn't be. */
+let stagingSetup: Promise<{ sets: StagingSet[] } | { error: string }>;
+/** Set by teardown: the background setup stops waiting. */
+let stagingStopped = false;
+
+/**
+ * Makes an old and a new staging set in `workspaceId`, for the staging test, while the other
+ * tests run (it takes about 4 minutes, mostly waiting): the runner made STAGING_OLD_DATAFLOW
+ * (`prepareLiveRun`), so Fabric makes its set; that dataflow is deleted, leaving the set old;
+ * once the newest-set window has passed, STAGING_DATAFLOW gets a new set. REST calls only: no
+ * command or prompt, which run one at a time in the tests. Returns the workspace's sets.
+ */
+async function prepareStagingSets(workspaceId: string): Promise<StagingSet[]> {
+  const log = (line: string) => console.log(`  [staging sets in ${PROD}] ${line}`);
+  const until = async <T>(what: string, check: () => Promise<T | false>, timeoutMs: number): Promise<T> => {
+    const value = await waitFor(async () => stagingStopped || (await check()), { what, timeoutMs, intervalMs: 5000 });
+    if (stagingStopped) {
+      throw new Error('the suite ended first');
+    }
+    return value as T;
+  };
+  // A set's lakehouse and warehouse can appear seconds apart: wait for both.
+  const setsAfter = (after: number, what: string) =>
+    until(
+      what,
+      async () => {
+        const found = stagingSets(await fabric.items(workspaceId));
+        const made = found.filter((s) => s.time > after);
+        return made.length > 0 && made.every((s) => ['Lakehouse', 'Warehouse'].every((t) => s.items.some((i) => i.type === t))) && found;
+      },
+      5 * 60_000,
+    );
+  const oldFlow =
+    (await fabric.items(workspaceId, 'Dataflow')).find((i) => i.displayName.startsWith(STAGING_OLD_DATAFLOW)) ?? (await fabric.createDataflow(workspaceId, runName(STAGING_OLD_DATAFLOW)));
+  const old = await setsAfter(0, `a staging set for ${STAGING_OLD_DATAFLOW}`);
+  await fabric.deleteItem(workspaceId, oldFlow.id);
+  // A set made within NEWEST_WINDOW_MS of the newest counts as the newest (kept); 15 s for the clocks.
+  const at = old[0].time + NEWEST_WINDOW_MS + 15_000;
+  const newFlow = runName(STAGING_DATAFLOW);
+  log(`old set ${stagingSetTime(old[0])}; ${newFlow} in ${Math.max(0, Math.round((at - Date.now()) / 1000))} s`);
+  await until('the newest-set window to pass', async () => Date.now() >= at, at - Date.now() + 10_000);
+  await fabric.createDataflow(workspaceId, newFlow);
+  const sets = await setsAfter(old[0].time, `a new staging set for ${newFlow}`);
+  log(`new set ${stagingSetTime(sets[0])}: ready`);
+  return sets;
+}
 const id = (name: string) => ({ [DEV]: ws.dev.id, [TEST]: ws.test.id, [PROD]: ws.prod.id })[name];
 const file = (...path: string[]) => vscode.Uri.joinPath(root, ...path);
 const nb = (name: string, ext = '.py') => file('src', 'Notebooks', name, `${name}${ext}`);
@@ -252,6 +304,10 @@ function liveTests(): void {
     root = vscode.workspace.workspaceFolders![0].uri;
     // The runner checked them, and deleted what an earlier run left, before VS Code started; check again.
     ws = await checkWorkspaces(fabric, config);
+    stagingSetup = prepareStagingSets(ws.prod.id).then(
+      (sets) => ({ sets }),
+      (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }),
+    );
     // A lakehouse of the same name in Dev and Test (not Prod), for pointing IDs at on upload.
     for (const workspace of [ws.dev, ws.test]) {
       await fabric.createLakehouse(workspace.id, LAKEHOUSE);
@@ -264,6 +320,9 @@ function liveTests(): void {
 
   suiteTeardown(async () => {
     prompts.restore();
+    // Before deleting: it may still make a dataflow.
+    stagingStopped = true;
+    await stagingSetup;
     for (const workspace of ws ? Object.values(ws) : []) {
       const { deleted, failed } = await deleteMade(fabric, workspace.id);
       console.log(`  teardown, ${workspace.displayName}: deleted ${deleted.join(', ') || 'nothing'}`);
@@ -985,6 +1044,50 @@ function liveTests(): void {
       ).prompts,
     );
     assert.deepStrictEqual((await fabric.items(ws.test.id)).filter((i) => ['Notebook', 'Environment', 'Dataflow'].includes(i.type)).map((i) => i.displayName), []);
+  });
+
+  test('Delete Old Dataflow Staging Items in Prod: a new dataflow’s set is kept, the old set is listed, and deleted once picked', async function () {
+    // The sets were made in the background since the run started (prepareStagingSets): usually ready by now.
+    this.timeout(10 * 60_000);
+    const started = Date.now();
+    const setup = await stagingSetup;
+    if ('error' in setup) {
+      assert.fail(`making the staging sets in ${PROD} failed: ${setup.error}`);
+    }
+    console.log(`  the staging sets in ${PROD} were ${Date.now() - started < 1000 ? 'ready' : `ready after ${Math.round((Date.now() - started) / 1000)} s more`}`);
+    const { kept, deletable } = splitStagingSets(setup.sets, { dataflows: true });
+    assert.ok(kept.length && deletable.length, 'a newest set to keep, and an old one');
+    const toDelete = deletable.flatMap(deletableItems).map((i) => i.displayName);
+
+    await selectWorkspace(PROD);
+    const count = `${deletable.length} old staging set${deletable.length === 1 ? '' : 's'}`;
+    let offered: string[] = [];
+    // The picker's labels are sets, not items: `pick`, not `confirmPick`. The confirmation lists every item, and its rule checks them.
+    const { result, prompts: shown } = await run<StagingDeleteResult>('deleteOldDataflowStagingItems', {
+      answer: [
+        pick(`Fabric: ${DELETE_OLD_STAGING_TITLE} (${PROD})`, (items) => ((offered = items.map((i) => strip(i.label))), items)),
+        confirm(`Delete ${count} in ${PROD}?`, `Delete ${count}`),
+        confirmType(`Fabric: ${DELETE_OLD_STAGING_TITLE} (${PROD})`, PROD),
+      ],
+    });
+    noErrors(shown);
+    assert.deepStrictEqual(offered, deletable.map((s) => `Staging set of ${stagingSetTime(s)}`), 'only the old sets can be picked, newest first');
+    assert.ok(shown.some((p) => p.kind === 'quickPick' && p.text.endsWith('The newest set is kept.')), 'the picker says the newest set is kept');
+    assert.deepStrictEqual(result?.failed, []);
+    assert.deepStrictEqual([...(result?.deleted ?? [])].sort(), [...toDelete].sort());
+    const keptIds = kept.flatMap((s) => s.items.map((i) => i.id));
+    await waitFor(
+      async () => {
+        const left = stagingSets(await fabric.items(ws.prod.id));
+        return left.flatMap((s) => s.items.map((i) => i.id)).sort().join() === [...keptIds].sort().join() || undefined;
+      },
+      { what: 'only the newest set (with its SQL analytics endpoint) left in Prod', timeoutMs: 60_000, intervalMs: 5000 },
+    );
+
+    // Run again: only the newest set is left, and it's kept.
+    const again = await run('deleteOldDataflowStagingItems');
+    noErrors(again.prompts);
+    assert.ok(notified(again.prompts, new RegExp(`^${escape(PROD)} has only its newest dataflow staging set .*nothing to delete\\.$`)), 'nothing to delete');
   });
 
   suite(`two workspaces named "${SAME_NAME}": the personal one and a shared one (off with ${SAME_NAME_VARIABLE}=0)`, sameNameTests);

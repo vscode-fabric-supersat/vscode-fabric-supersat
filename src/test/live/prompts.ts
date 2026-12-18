@@ -7,12 +7,13 @@
 // a later prompt. A prompt no rule answers is cancelled (Escape) and reported. Rules that
 // confirm something destructive match their prompt exactly (its whole text, or a whole line of
 // it, such as a quick pick's title), not a part of it. `confirm` (a message) and `confirmPick`
-// (a quick pick) also refuse (cancel) unless every item the prompt lists, or every item
-// picked, has the live tests' prefix. `confirmType` (an input box, e.g. typing a workspace's
-// name to delete everything in it) has no list to check: it types the value the test gives,
+// (a quick pick) also refuse (cancel) unless every item the prompt lists was made for the tests
+// (`madeForTests` in safety.ts: the prefix, or a dataflow staging item Fabric made for the tests'
+// dataflows), or every item picked has the prefix. `confirmType` (an input box, e.g. typing a
+// workspace's name to delete everything in it) has no list to check: it types the value the test gives,
 // which is one of the workspaces the safety check passed (safety.ts).
 import * as vscode from 'vscode';
-import { PREFIX } from './safety';
+import { madeForTests, PREFIX } from './safety';
 import { waitFor } from './waitFor';
 
 export type PromptKind = 'message' | 'quickPick' | 'inputBox';
@@ -225,7 +226,7 @@ export class Prompts {
       if (!listed.length) {
         throw new Error(`refused to confirm "${prompt.text}": it lists no names to check`);
       }
-      const foreign = listed.filter((n) => !n.startsWith(PREFIX));
+      const foreign = listed.filter((n) => !madeForTests(n));
       if (foreign.length) {
         throw new Error(`refused to confirm "${prompt.text}": it lists ${foreign.map((n) => `"${n}"`).join(', ')}, not made by the tests`);
       }

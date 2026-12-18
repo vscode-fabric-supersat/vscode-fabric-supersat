@@ -6,6 +6,7 @@ import * as assert from 'assert';
 import { LiveConfigError, readLiveConfig, readPortalConfig } from '../live/config';
 import { FabricApiError, type Folder, type Item, LiveFabric, type LiveSignIn, type Workspace } from '../live/fabricRest';
 import { confirm, listedNames, type Prompt, Prompts } from '../live/prompts';
+import { deleteConfirmationDetail, stagingSets } from '../../dataflows/staging';
 import { extensionEntry, type GitHubRelease, pickRelease, ReleaseError, vsixAsset } from '../live/release';
 import { checkWorkspaces, deleteLeftovers, deleteMade, MARKER, PREFIX, SAME_NAME, SAME_NAME_RENAMED, SameNamePairError, sameNamePair, UnsafeWorkspaceError } from '../live/safety';
 
@@ -296,6 +297,18 @@ suite('Live runners: destructive prompts', () => {
     assert.deepStrictEqual(answered.problems, []);
     const ours = prompt('Delete notebook "LiveTest_A"?');
     await prompts.during([confirm('Delete notebook "LiveTest_A"?', 'Delete')], async () => assert.strictEqual(prompts.respond(ours)?.answer, 'Delete'));
+  });
+
+  test('a confirm rule accepts the staging items Fabric made for the tests’ dataflows, as Delete Old Dataflow Staging Items lists them, and still refuses others', async () => {
+    const lakehouse = { id: 'l1', displayName: 'StagingLakehouseForDataflows_20261217204133', type: 'Lakehouse' };
+    const warehouse = { id: 'w1', displayName: 'StagingWarehouseForDataflows_20261217204133', type: 'Warehouse' };
+    const [set] = stagingSets([lakehouse, warehouse]);
+    const prompts = new Prompts();
+    const ours = prompt('Delete 1 old staging set in Sales [Test]?', deleteConfirmationDetail([{ set }], []));
+    assert.deepStrictEqual(listedNames(ours), [lakehouse.displayName, warehouse.displayName]);
+    await prompts.during([confirm(ours.text, 'Delete')], async () => assert.strictEqual(prompts.respond(ours)?.answer, 'Delete'));
+    const foreign = prompt(ours.text, `${ours.detail}\n\n"Sales Warehouse"`);
+    await prompts.during([confirm(ours.text, 'Delete')], async () => assert.throws(() => prompts.respond(foreign), /refused to confirm .* "Sales Warehouse", not made by the tests/));
   });
 
   test('a confirm rule refuses a prompt that lists no names, since there is nothing to check', async () => {

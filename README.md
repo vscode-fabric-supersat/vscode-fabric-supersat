@@ -80,6 +80,7 @@ Start at the [User Guide](https://vscode-fabric-supersat.github.io/vscode-fabric
   - [Files](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#files)
   - [Downloading and Uploading](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#downloading-and-uploading)
   - [Creating and Deleting](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#creating-and-deleting)
+    - [Staging Items](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#staging-items)
   - [Comparing and Syncing](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#comparing-and-syncing)
   - [Lakehouses and Warehouses](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#lakehouses-and-warehouses)
   - [Description and Folder](https://vscode-fabric-supersat.github.io/vscode-fabric-supersat/latest/user-guide/dataflows#description-and-folder)
