@@ -97,6 +97,15 @@ suite('FabricClient', () => {
     assert.deepStrictEqual(calls.map((x) => x.url), [`${BASE}/workspaces/w1/notebooks`, next]);
   });
 
+  test("a lakehouse's tables are read from each page's `data`, as List Tables answers (not `value`)", async () => {
+    const next = `${BASE}/workspaces/w1/lakehouses/l1/tables?continuationToken=abc`;
+    const { c } = client([
+      json({ data: [{ name: 'sales', type: 'Managed', format: 'delta' }], continuationToken: 'abc', continuationUri: next }),
+      json({ continuationToken: null, continuationUri: null, data: [{ name: 'orders', type: 'Managed', format: 'delta' }] }),
+    ]);
+    assert.deepStrictEqual((await c.listLakehouseTables('w1', 'l1')).map((t) => t.name), ['sales', 'orders']);
+  });
+
   test('refuses a continuationUri on another host (token is not sent)', async () => {
     const { c, calls } = client([
       json({ value: [], continuationUri: 'https://evil.example/steal' }),

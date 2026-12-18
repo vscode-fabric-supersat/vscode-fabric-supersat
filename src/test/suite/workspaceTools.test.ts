@@ -559,7 +559,8 @@ suite('Workspace metadata and comparing with local notebooks', () => {
     'GET /v1/workspaces/ws/lakehouses/00000000-0000-0000-0000-000000000009': {
       properties: { oneLakeTablesPath: 'abfss://tables', sqlEndpointProperties: { connectionString: 'x.datawarehouse.fabric.microsoft.com', id: 'sql1' } },
     },
-    'GET /v1/workspaces/ws/lakehouses/00000000-0000-0000-0000-000000000009/tables': { value: [{ name: 'sales', type: 'Managed', format: 'Delta' }] },
+    // List Tables answers in `data`, not `value` (as Fabric does).
+    'GET /v1/workspaces/ws/lakehouses/00000000-0000-0000-0000-000000000009/tables': { data: [{ name: 'sales', type: 'Managed', format: 'Delta' }] },
     'GET /v1/workspaces/ws/warehouses': { value: [{ id: 'wh1', displayName: 'Sales DW', properties: { connectionString: 'dw.fabric.microsoft.com' } }] },
     'GET /v1/workspaces/ws/git/connection': { gitConnectionState: 'NotConnected' },
     'GET /v1/workspaces/ws/spark/settings': { pool: { starterPool: { maxNodeCount: 1 } } },

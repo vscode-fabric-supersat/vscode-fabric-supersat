@@ -81,7 +81,9 @@ interface OperationState {
 
 /** One page of a paginated Fabric list response. */
 interface Page<T> {
-  value: T[];
+  value?: T[];
+  /** List Tables' list, in place of `value`. */
+  data?: T[];
   continuationToken?: string;
   continuationUri?: string;
 }
@@ -283,9 +285,13 @@ export class FabricClient {
     return this.get<JsonRecord>(`${this.workspaceUrl(workspaceId)}/lakehouses/${encodeURIComponent(lakehouseId)}`);
   }
 
-  /** A lakehouse's tables (not available for lakehouses with schemas). */
+  /**
+   * A lakehouse's tables (not available for lakehouses with schemas). Unlike other lists, its
+   * pages hold them in `data`, not `value` (seen 2026-12-17; Microsoft's List Tables reference
+   * documents `data` too).
+   */
   listLakehouseTables(workspaceId: string, lakehouseId: string): Promise<JsonRecord[]> {
-    return this.listAll<JsonRecord>(`${this.workspaceUrl(workspaceId)}/lakehouses/${encodeURIComponent(lakehouseId)}/tables`);
+    return this.listAll<JsonRecord>(`${this.workspaceUrl(workspaceId)}/lakehouses/${encodeURIComponent(lakehouseId)}/tables`, 'data');
   }
 
   /** A workspace's warehouses, with their connection strings in `properties`. */
@@ -588,15 +594,15 @@ export class FabricClient {
     }
   }
 
-  /** Follows `continuationUri` links until every page has been read. */
-  private async listAll<T>(firstUrl: string): Promise<T[]> {
+  /** Follows `continuationUri` links until every page has been read; each page's list is in `key`. */
+  private async listAll<T>(firstUrl: string, key: 'value' | 'data' = 'value'): Promise<T[]> {
     const items: T[] = [];
     const seen = new Set<string>();
     let url: string | undefined = firstUrl;
     while (url) {
       seen.add(url);
       const page: Page<T> = await this.get<Page<T>>(url);
-      items.push(...(page.value ?? []));
+      items.push(...(page[key] ?? []));
       url = page.continuationUri;
       if (url) {
         this.assertTrusted(url, 'UnexpectedContinuationUri');

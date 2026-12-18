@@ -3,6 +3,7 @@
 ## [0.2.0]
 
 - Feature: **Dataflows** Fabric Dataflow Gen2 item type handling, with lakehouse/warehouse destinations #2.
+- Fix: **Workspace Report** lakehouse tables were never listed #22.
 
 ## [0.1.6]
 
